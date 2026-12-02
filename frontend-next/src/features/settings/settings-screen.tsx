@@ -92,8 +92,8 @@ export function SettingsScreen({ api, membership, initialTab = 0 }: { api: ApiCl
   ];
   return (
     <div className="col" style={{ height: "100%", padding: `18px ${wide ? 32 : 12}px 0` }}>
-      <div className="row">
-        <span className="grow" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.035em", fontSize: 24, fontWeight: 600 }}>
+      <div className="row page-head" style={{ marginBottom: 6 }}>
+        <span className="grow" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 30, fontWeight: 600 }}>
           Settings
         </span>
         <Button kind="text" icon="person" onClick={() => router.push("/account")}>

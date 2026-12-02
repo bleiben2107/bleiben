@@ -125,8 +125,8 @@ export function ReservationsScreen({ api, membership }: { api: BookingsApi; memb
 
   return (
     <div style={{ padding: `20px ${wide ? 32 : 12}px` }}>
-      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-        <span className="grow" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.035em", fontSize: 24, fontWeight: 600 }}>
+      <div className="row page-head" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span className="grow" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 30, fontWeight: 600 }}>
           Reservations
         </span>
         <span id="reservations-view">
@@ -139,7 +139,6 @@ export function ReservationsScreen({ api, membership }: { api: BookingsApi; memb
           </Button>
         ) : null}
       </div>
-      <div style={{ height: 14 }} />
       {view === "guests" ? (
         <GuestsView api={api} membership={membership} />
       ) : (
@@ -153,7 +152,7 @@ export function ReservationsScreen({ api, membership }: { api: BookingsApi; memb
             ))}
           </div>
           <div style={{ height: 12 }} />
-          <div className="wrap" style={{ gap: 10 }}>
+          <div className="wrap toolbar" style={{ gap: 10 }}>
             <TextField id="reservation-search" value={search} onChange={setSearch} onSubmit={() => load()} placeholder="Search guest, phone, email or booking ID" prefix={<Icon name="search" />} dense style={{ width: wide ? 320 : "100%" }} />
             {dropdown("Property", propertyId == null ? "" : String(propertyId), [["", "All properties"], ...catalog.map((p): [string, string] => [String(p.id), p.title])], (v) => {
               setPropertyId(v ? Number(v) : null);

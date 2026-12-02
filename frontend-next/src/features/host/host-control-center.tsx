@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp, useAuth } from "@/components/app-provider";
 import { AccountMenuButton, BleibenWordmark, showAccountSheet } from "@/components/brand";
-import { Button, Chip, Icon, Loading, Tabs, useWidth } from "@/components/ui";
+import { Button, Icon, Loading, Tabs, useWidth } from "@/components/ui";
 import type { Json } from "@/lib/api";
 import { BookingsApi } from "../bookings/api";
 import { NotificationsScreen } from "../notifications/notifications-screen";
@@ -129,6 +129,7 @@ export function HostControlCenter({ initialSection }: { initialSection: string }
   const allowed = (s: HostSection) => s.permission == null || (m?.can(s.permission) ?? false);
   const current = hostSections.find((s) => s.key === section)!;
   const wide = width >= 1000;
+  const [drawer, setDrawer] = useState(false);
   const name = auth.displayName.trim();
   const initial = name ? name[0].toUpperCase() : null;
 
@@ -175,94 +176,109 @@ export function HostControlCenter({ initialSection }: { initialSection: string }
 
   if (!auth.ready || !auth.isSignedIn) return <Loading style={{ height: "100vh" }} />;
 
+  const navItem = (s: HostSection) => {
+    const badge = s.key === "inbox" ? unread : 0;
+    return (
+      <button
+        key={s.key}
+        id={s.key === "settings" ? "open-settings" : undefined}
+        className={`side-item${s.key === section ? " active" : ""}`}
+        onClick={() => {
+          setSection(s.key);
+          setDrawer(false);
+        }}
+      >
+        <Icon name={s.icon} size={20} fill={s.key === section} />
+        <span>{s.label}</span>
+        {badge > 0 ? <span className="badge">{badge}</span> : null}
+      </button>
+    );
+  };
+
+  const sidebar = (
+    <nav className="sidebar" aria-label="Host navigation" onClick={(e) => e.stopPropagation()}>
+      <button onClick={() => router.push("/")} style={{ background: "#f8f7f2", border: "none", padding: "8px 12px", borderRadius: 12, cursor: "pointer", alignSelf: "flex-start" }} aria-label="Bleiben home">
+        <BleibenWordmark />
+      </button>
+      <div className="eyebrow">Workspace</div>
+      {hostSections.filter((s) => s.inNav).map(navItem)}
+      <div className="eyebrow">Manage</div>
+      {hostSections.filter((s) => !s.inNav).map(navItem)}
+      <div style={{ height: 18 }} />
+      {plan != null ? (
+        <button id="plan-chip" className="side-plan" onClick={() => { setSection("billing"); setDrawer(false); }}>
+          <div className="row" style={{ gap: 8 }}>
+            <Icon name="workspace_premium" size={18} color={["grace", "expired"].includes(plan.status) ? "#f0a898" : "var(--terra)"} />
+            <span style={{ fontWeight: 600, fontSize: 13.5 }}>{planLabel(plan)}</span>
+          </div>
+          <div style={{ fontSize: 12, opacity: 0.6, marginTop: 4 }}>Subscription & Billing</div>
+        </button>
+      ) : null}
+    </nav>
+  );
+
   return (
-    <div className="col" style={{ height: "100vh", background: "var(--paper)" }}>
-      <div className="row" style={{ height: 68, padding: `0 ${wide ? 32 : 12}px`, borderBottom: "1px solid var(--line)", flexShrink: 0 }}>
-        <button onClick={() => router.push("/")} style={{ background: "none", border: "none", padding: "6px 0", cursor: "pointer" }} aria-label="Bleiben home">
-          <BleibenWordmark />
-        </button>
-        <div style={{ width: 16 }} />
-        <div className="grow row hide-scrollbar" style={{ overflowX: "auto" }}>
-          {hostSections
-            .filter((s) => s.inNav)
-            .map((s) => {
-              const sel = s.key === section;
-              const color = sel ? "var(--forest)" : "var(--muted)";
-              const badge = s.key === "inbox" ? unread : 0;
-              return (
-                <button
-                  key={s.key}
-                  title={s.label}
-                  onClick={() => setSection(s.key)}
-                  className="row host-nav"
-                  style={{ gap: 8, padding: "10px 12px", background: "none", border: "none", borderBottom: `2px solid ${sel ? "var(--forest)" : "transparent"}`, cursor: "pointer", color, flexShrink: 0 }}
-                >
-                  <span style={{ position: "relative", display: "inline-flex" }}>
-                    <Icon name={s.icon} size={20} color={color} />
-                    {badge > 0 ? (
-                      <span className="badge" style={{ position: "absolute", top: -7, right: -7, fontSize: 10, height: 16, minWidth: 16, padding: "0 4px" }}>
-                        {badge}
-                      </span>
-                    ) : null}
-                  </span>
-                  {wide ? <span style={{ fontSize: 15, fontWeight: sel ? 600 : 400 }}>{s.label}</span> : null}
-                </button>
-              );
-            })}
-        </div>
-        {plan != null && width >= 1500 ? (
-          <Chip icon="workspace_premium" onClick={() => setSection("billing")} style={{ marginRight: 6 }}>
-            <span id="plan-chip">{planLabel(plan)}</span>
-          </Chip>
-        ) : plan != null ? (
-          <button
-            id="plan-chip"
-            className="icon-btn"
-            title={planLabel(plan)}
-            onClick={() => setSection("billing")}
-            style={{ color: ["grace", "expired"].includes(plan.status) ? "var(--danger)" : section === "billing" ? "var(--forest)" : undefined }}
-          >
-            <Icon name="workspace_premium" />
-          </button>
-        ) : null}
-        <button className="icon-btn" title="Help" onClick={() => setSection("support")} style={{ color: section === "support" ? "var(--forest)" : undefined }}>
-          <Icon name="help" />
-        </button>
-        <button id="open-settings" className="icon-btn" title="Settings" onClick={() => setSection("settings")} style={{ color: section === "settings" ? "var(--forest)" : undefined }}>
-          <Icon name="settings" />
-        </button>
-        <div style={{ width: 6 }} />
-        <AccountMenuButton onPressed={openMenu} initial={initial} />
-      </div>
-      {plan != null && ["grace", "expired"].includes(plan.status) ? (
-        <div id="plan-banner" className="row" style={{ background: plan.status === "expired" ? "var(--danger-soft)" : "var(--warning-soft)", padding: "10px 24px", gap: 10 }}>
-          <Icon name="lock_clock" color={plan.status === "expired" ? "var(--danger)" : "var(--warning-ink)"} />
-          <span className="grow" style={{ fontWeight: 500, color: plan.status === "expired" ? "var(--danger)" : "var(--warning-ink)" }}>
-            {plan.status === "expired"
-              ? "Your subscription has expired. Everything is read-only and your booking page is closed to new bookings."
-              : `Your ${plan.reason === "trial_ended" ? "free trial has ended" : "plan needs renewing"}. You can view everything, but changes are paused.`}
-          </span>
-          <Button kind="text" onClick={() => setSection("billing")}>
-            Choose a plan
-          </Button>
+    <div className="shell">
+      {wide ? sidebar : null}
+      {!wide && drawer ? (
+        <div className="drawer-overlay" onClick={() => setDrawer(false)}>
+          {sidebar}
         </div>
       ) : null}
-      <div className="grow" style={{ overflow: section === "calendar" || section === "inbox" ? "hidden" : "auto", minHeight: 0 }}>
-        {m == null ? (
-          <Loading style={{ height: "100%" }} />
-        ) : !allowed(current) ? (
-          <div className="center muted" style={{ height: "100%", textAlign: "center", padding: 24 }}>
-            Your role doesn&apos;t include this section. Ask an owner or manager for access.
+      <div className="col grow" style={{ minWidth: 0 }}>
+        <header className="topbar" style={{ padding: `0 ${wide ? 32 : 12}px` }}>
+          {!wide ? (
+            <button className="icon-btn" aria-label="Open navigation" onClick={() => setDrawer(true)}>
+              <Icon name="menu" />
+            </button>
+          ) : null}
+          <div className="grow" style={{ minWidth: 0 }}>
+            <div className="row" style={{ gap: 6, fontSize: 13.5 }}>
+              <span className="muted">{current.inNav ? "Workspace" : "Manage"}</span>
+              <Icon name="chevron_right" size={16} color="var(--hint)" />
+              <span className="ellipsis" style={{ fontWeight: 600 }}>{current.label}</span>
+            </div>
           </div>
-        ) : current.built ? (
-          section === "calendar" ? (
-            buildSection(section)
+          <button className="icon-btn" title="Inbox" onClick={() => setSection("inbox")} style={{ position: "relative", color: section === "inbox" ? "var(--forest)" : undefined }}>
+            <Icon name="notifications" />
+            {unread > 0 ? <span className="badge" style={{ position: "absolute", top: 2, right: 0, fontSize: 10, height: 16, minWidth: 16, padding: "0 4px" }}>{unread}</span> : null}
+          </button>
+          <button className="icon-btn" title="Help" onClick={() => setSection("support")} style={{ color: section === "support" ? "var(--forest)" : undefined }}>
+            <Icon name="help" />
+          </button>
+          <div style={{ width: 4 }} />
+          <AccountMenuButton onPressed={openMenu} initial={initial} />
+        </header>
+        {plan != null && ["grace", "expired"].includes(plan.status) ? (
+          <div id="plan-banner" className="row" style={{ background: plan.status === "expired" ? "var(--danger-soft)" : "var(--warning-soft)", padding: "10px 24px", gap: 10 }}>
+            <Icon name="lock_clock" color={plan.status === "expired" ? "var(--danger)" : "var(--warning-ink)"} />
+            <span className="grow" style={{ fontWeight: 500, color: plan.status === "expired" ? "var(--danger)" : "var(--warning-ink)" }}>
+              {plan.status === "expired"
+                ? "Your subscription has expired. Everything is read-only and your booking page is closed to new bookings."
+                : `Your ${plan.reason === "trial_ended" ? "free trial has ended" : "plan needs renewing"}. You can view everything, but changes are paused.`}
+            </span>
+            <Button kind="text" onClick={() => setSection("billing")}>
+              Choose a plan
+            </Button>
+          </div>
+        ) : null}
+        <main className="grow" style={{ overflow: section === "calendar" || section === "inbox" ? "hidden" : "auto", minHeight: 0 }}>
+          {m == null ? (
+            <Loading style={{ height: "100%" }} />
+          ) : !allowed(current) ? (
+            <div className="center muted" style={{ height: "100%", textAlign: "center", padding: 24 }}>
+              Your role doesn&apos;t include this section. Ask an owner or manager for access.
+            </div>
+          ) : current.built ? (
+            section === "calendar" ? (
+              buildSection(section)
+            ) : (
+              <div style={{ maxWidth: CONTENT_MAX_WIDTH, margin: "0 auto", height: "100%" }}>{buildSection(section)}</div>
+            )
           ) : (
-            <div style={{ maxWidth: CONTENT_MAX_WIDTH, margin: "0 auto", height: "100%" }}>{buildSection(section)}</div>
-          )
-        ) : (
-          <ComingNext section={current} />
-        )}
+            <ComingNext section={current} />
+          )}
+        </main>
       </div>
     </div>
   );

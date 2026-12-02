@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../core/widgets/page_layout.dart';
 import 'dart:ui' show ImageByteFormat;
 
 import 'package:flutter/material.dart';
@@ -103,7 +104,7 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
         return ListView(
           padding: EdgeInsets.symmetric(horizontal: wide ? 32 : 14, vertical: 22),
           children: [
-            Align(
+            PageHeader(child: Align(
               alignment: Alignment.centerLeft,
               child: SegmentedButton<String>(
                 key: const Key('properties-view'),
@@ -116,12 +117,11 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                 selected: {_view},
                 onSelectionChanged: (v) => setState(() => _view = v.first),
               ),
-            ),
-            const SizedBox(height: 16),
+            )),
             if (_view == 'clusters')
               _ClustersView(controller: c, canWrite: _canWrite, onOpenProperty: _openId)
             else ...[
-            Wrap(
+            Toolbar(child: Wrap(
               spacing: 12,
               runSpacing: 12,
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -170,7 +170,7 @@ class _PropertiesScreenState extends State<PropertiesScreen> {
                     label: const Text('Create new listing'),
                   ),
               ],
-            ),
+            )),
             const SizedBox(height: 18),
             if (c.loading && c.items.isEmpty)
               const Padding(padding: EdgeInsets.all(40), child: Center(child: CircularProgressIndicator()))

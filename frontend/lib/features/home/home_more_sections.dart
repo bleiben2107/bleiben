@@ -137,8 +137,10 @@ class EverythingSection extends StatelessWidget {
       return Container(
         padding: const EdgeInsets.all(26),
         decoration: BoxDecoration(
-          color: HomeColors.mist,
-          borderRadius: BorderRadius.circular(24),
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: HomeColors.line),
+          boxShadow: const [BoxShadow(color: Color(0x0D203C31), blurRadius: 2, offset: Offset(0, 1))],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -537,7 +539,9 @@ class GuidesSection extends StatelessWidget {
                   width: 290,
                   child: Material(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(20),
+                    elevation: 0.6,
+                    shadowColor: const Color(0x33203C31),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: const BorderSide(color: HomeColors.line)),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(20),
                       onTap: () => onOpen(title),

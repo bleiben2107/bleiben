@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/widgets/page_layout.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/theme/app_theme.dart';
@@ -156,8 +157,7 @@ class _BillingScreenState extends State<BillingScreen> {
     return ListView(
       padding: EdgeInsets.symmetric(horizontal: wide ? 32 : 12, vertical: 20),
       children: [
-        Text('Subscription & Billing', style: AppFonts.sans(fontSize: 24, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 14),
+        PageHeader(child: Text('Subscription & Billing', style: AppFonts.sans(fontSize: 30, fontWeight: FontWeight.w600))),
         Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(

@@ -43,8 +43,11 @@ class AppTheme {
   static const Color warningSoft = Color(0xFFF4E8D6);
   static const Color warningInk = Color(0xFF7A5524);
 
-  static const double radiusButton = 8;
-  static const double radiusCard = 14;
+  /// Workspace canvas behind white surfaces (enterprise shell).
+  static const Color canvas = Color(0xFFF3F2EC);
+
+  static const double radiusButton = 10;
+  static const double radiusCard = 16;
   static const double radiusField = 10;
 
   static ThemeData get light {
@@ -114,11 +117,12 @@ class AppTheme {
       ),
       cardTheme: CardThemeData(
         color: Colors.white,
-        elevation: 0,
+        elevation: 0.6,
+        shadowColor: const Color(0x33203C31),
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radiusCard),
-          side: const BorderSide(color: border),
+          side: const BorderSide(color: Color(0xFFDFE3D8)),
         ),
       ),
       dialogTheme: DialogThemeData(

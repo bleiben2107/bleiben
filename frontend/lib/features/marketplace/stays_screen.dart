@@ -472,8 +472,8 @@ class _StaysScreenState extends State<StaysScreen> {
     final deco = BoxDecoration(
       color: Colors.white,
       borderRadius: BorderRadius.circular(narrow ? 18 : 40),
-      border: Border.all(color: AppTheme.border),
-      boxShadow: const [BoxShadow(color: Color(0x14000000), blurRadius: 18, offset: Offset(0, 6))],
+      border: Border.all(color: const Color(0xFFDFE3D8)),
+      boxShadow: const [BoxShadow(color: Color(0x14203C31), blurRadius: 24, offset: Offset(0, 8)), BoxShadow(color: Color(0x0A203C31), blurRadius: 6, offset: Offset(0, 2))],
     );
     if (narrow) {
       return Container(
@@ -709,15 +709,24 @@ class _StayCardState extends State<_StayCard> {
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
-      child: InkWell(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        transform: Matrix4.translationValues(0, _hover ? -2 : 0, 0),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: const Color(0xFFDFE3D8)),
+          boxShadow: _hover ? const [BoxShadow(color: Color(0x14203C31), blurRadius: 24, offset: Offset(0, 8)), BoxShadow(color: Color(0x0A203C31), blurRadius: 6, offset: Offset(0, 2))] : const [BoxShadow(color: Color(0x0D203C31), blurRadius: 2, offset: Offset(0, 1))],
+        ),
+        child: InkWell(
         key: Key('stay-${s['slug']}'),
         onTap: widget.onOpen,
-        borderRadius: BorderRadius.circular(16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(padding: const EdgeInsets.all(8), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           AspectRatio(
             aspectRatio: 1.12,
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
+              borderRadius: BorderRadius.circular(12),
               child: Stack(fit: StackFit.expand, children: [
                 if (photos.isEmpty)
                   Container(color: AppTheme.sage, child: const Icon(Icons.home_work_outlined, size: 40, color: AppTheme.forest))
@@ -779,6 +788,7 @@ class _StayCardState extends State<_StayCard> {
             Text('${money(s['total'] as num)} total · ${s['nights']} night${s['nights'] == 1 ? '' : 's'}',
                 style: AppFonts.sans(color: AppTheme.muted, fontSize: 12.5, decoration: TextDecoration.underline)),
         ]),
+      )),
       ),
     );
   }

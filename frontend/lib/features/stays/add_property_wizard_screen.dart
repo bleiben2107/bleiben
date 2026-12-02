@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/page_layout.dart';
 import 'package:flutter/services.dart';
 import 'package:bleiben/core/theme/app_theme.dart';
 import 'package:bleiben/core/theme/app_fonts.dart';
@@ -557,7 +558,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppTheme.paper,
+      backgroundColor: AppTheme.canvas,
       body: _buildCurrentStepWidget(),
     );
   }
@@ -777,7 +778,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 40, 24, 40),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1120),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -894,7 +895,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -915,7 +916,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 1120),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -1006,7 +1007,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -1027,7 +1028,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 880),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -1085,7 +1086,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -1168,7 +1169,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 44, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 880),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -1386,7 +1387,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -1556,7 +1557,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 40, 24, 40),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 880),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.center,
@@ -1725,7 +1726,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -1746,7 +1747,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 800),
                 child: Column(
                   children: [
@@ -1850,7 +1851,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                       ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -1871,7 +1872,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 720),
                 child: Column(
                   children: [
@@ -1904,7 +1905,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                         (v) => setState(() => _bathrooms = v.clamp(1, 20))),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -1940,7 +1941,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 880),
                 child: Column(
                   children: [
@@ -1983,7 +1984,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2017,7 +2018,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 800),
                 child: Column(
                   children: [
@@ -2061,7 +2062,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2093,7 +2094,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 800),
                 child: Column(
                   children: [
@@ -2139,7 +2140,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2160,7 +2161,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 800),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2199,7 +2200,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2220,7 +2221,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 800),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2254,7 +2255,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2275,7 +2276,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 680),
                 child: Column(
                   children: [
@@ -2339,7 +2340,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2360,7 +2361,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 720),
                 child: Column(
                   children: [
@@ -2413,7 +2414,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2434,7 +2435,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 760),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2495,7 +2496,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2516,7 +2517,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 800),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -2583,7 +2584,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2605,7 +2606,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 36, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 680),
                 child: Container(
                   padding: const EdgeInsets.all(32),
@@ -2811,7 +2812,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ],
                   ),
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -2834,7 +2835,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 40, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 800),
                 child: Column(
                   children: [
@@ -2999,7 +3000,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -3020,7 +3021,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
           child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(24, 48, 24, 48),
             child: Center(
-              child: ConstrainedBox(
+              child: SurfacePanel(child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 720),
                 child: Column(
                   children: [
@@ -3131,7 +3132,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
                     ),
                   ],
                 ),
-              ),
+              )),
             ),
           ),
         ),
@@ -3584,7 +3585,7 @@ class _AddPropertyWizardScreenState extends State<AddPropertyWizardScreen> {
         children: [
           LinearProgressIndicator(
             value: progress.clamp(0.0, 1.0),
-            backgroundColor: AppTheme.border,
+            backgroundColor: AppTheme.sage,
             valueColor: const AlwaysStoppedAnimation(figmaCoral),
             minHeight: 4,
           ),

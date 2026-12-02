@@ -49,9 +49,15 @@ class SectionShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final medium = HomeLayout.isMedium(context);
-    return Container(
+    final alt = background == HomeColors.mist && gradient == null;
+    final band = Container(
       width: double.infinity,
-      decoration: BoxDecoration(color: background, gradient: gradient),
+      decoration: alt
+          ? const BoxDecoration(
+              color: AppTheme.paper,
+              border: Border(top: BorderSide(color: HomeColors.line), bottom: BorderSide(color: HomeColors.line)),
+            )
+          : BoxDecoration(color: background, gradient: gradient),
       padding: EdgeInsets.symmetric(
         horizontal: HomeLayout.gutter(context),
         vertical: medium ? vertical : vertical * 0.6,
@@ -63,7 +69,35 @@ class SectionShell extends StatelessWidget {
         ),
       ),
     );
+    if (!alt) return band;
+    return Stack(children: [
+      band,
+      Positioned.fill(child: IgnorePointer(child: CustomPaint(painter: _BandGridPainter()))),
+    ]);
   }
+}
+
+/// Faint 56px grid that fades out toward the bottom of an alternate band.
+class _BandGridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fadeTo = size.height * 0.85;
+    for (double y = 0; y < fadeTo; y += 56) {
+      final a = (1 - y / fadeTo).clamp(0.0, 1.0);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), Paint()..color = AppTheme.ink.withValues(alpha: 0.04 * a));
+    }
+    for (double x = 0; x < size.width; x += 56) {
+      final shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [AppTheme.ink.withValues(alpha: 0.04), AppTheme.ink.withValues(alpha: 0)],
+      ).createShader(Rect.fromLTWH(0, 0, 1, fadeTo));
+      canvas.drawLine(Offset(x, 0), Offset(x, fadeTo), Paint()..shader = shader);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
 /// Small uppercase label shown above section headlines.
@@ -78,15 +112,15 @@ class Eyebrow extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text('✳', style: AppFonts.sans(fontSize: 18, color: color, height: 1)),
-        const SizedBox(width: 10),
+        Container(width: 28, height: 2, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
+        const SizedBox(width: 12),
         Flexible(
           child: Text(
             text.toUpperCase(),
             style: AppFonts.sans(
               fontSize: 12,
-              fontWeight: FontWeight.w500,
-              letterSpacing: 1.4,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 1.6,
               color: color == AppTheme.clay ? AppTheme.ink : color,
             ),
           ),
@@ -172,42 +206,47 @@ class SectionIntro extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final align = centered ? TextAlign.center : TextAlign.start;
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 760),
-      child: Column(
-        crossAxisAlignment:
-            centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
-        children: [
-          Eyebrow(eyebrow),
-          const SizedBox(height: 16),
-          AccentHeadline(
-            lead: lead,
-            accent: accent,
-            trail: trail,
-            align: align,
-            dark: dark,
-          ),
-          if (subtitle != null) ...[
-            const SizedBox(height: 16),
-            Text(
-              subtitle!,
-              textAlign: align,
-              style: AppFonts.sans(
-                fontSize: 16.5,
-                height: 1.75,
-                color: dark ? Colors.white70 : HomeColors.muted,
-              ),
-            ),
+    final sub = subtitle == null
+        ? null
+        : Text(subtitle!, style: AppFonts.sans(fontSize: 16.5, height: 1.75, color: dark ? Colors.white70 : HomeColors.muted));
+    final head = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Eyebrow(eyebrow),
+        const SizedBox(height: 16),
+        AccentHeadline(lead: lead, accent: accent, trail: trail, dark: dark),
+      ],
+    );
+    // Wide screens: editorial split (headline left, paragraph right, hairline below).
+    if (centered && HomeLayout.isWide(context)) {
+      return Container(
+        padding: const EdgeInsets.only(bottom: 28),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: dark ? Colors.white24 : HomeColors.line))),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(flex: 6, child: head),
+            const SizedBox(width: 56),
+            Expanded(flex: 4, child: sub ?? const SizedBox()),
           ],
-        ],
+        ),
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 760),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [head, if (sub != null) ...[const SizedBox(height: 16), sub]],
+        ),
       ),
     );
   }
 }
 
 /// Rounded call-to-action button used across the page.
-class PillButton extends StatelessWidget {
+class PillButton extends StatefulWidget {
   const PillButton({
     super.key,
     required this.label,
@@ -224,56 +263,91 @@ class PillButton extends StatelessWidget {
   final bool filled;
   final IconData? icon;
   final bool dense;
+
+  /// A light background marks a button placed on a dark band.
   final Color background;
   final Color foreground;
 
   @override
+  State<PillButton> createState() => _PillButtonState();
+}
+
+/// Same family as the hero buttons: filled = solid with a terra icon badge,
+/// outline = white with a hairline (translucent on dark bands).
+class _PillButtonState extends State<PillButton> {
+  bool _hover = false;
+
+  @override
   Widget build(BuildContext context) {
-    final padding = EdgeInsets.symmetric(
-      horizontal: dense ? 18 : 26,
-      vertical: dense ? 12 : 18,
-    );
-    final textStyle = AppFonts.sans(
-      fontSize: dense ? 14 : 15.5,
-      fontWeight: FontWeight.w500,
-    );
-    final child = Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
-        if (icon != null) ...[
-          const SizedBox(width: 8),
-          Icon(icon, size: dense ? 16 : 18),
-        ],
-      ],
-    );
-    final shape = RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppTheme.radiusButton));
-    if (filled) {
-      return FilledButton(
-        onPressed: onPressed,
-        style: FilledButton.styleFrom(
-          backgroundColor: background,
-          foregroundColor: foreground,
-          padding: padding,
-          shape: shape,
-          textStyle: textStyle,
-          minimumSize: Size.zero,
-        ),
-        child: child,
-      );
+    final w = widget;
+    final onDark = w.background.computeLuminance() > 0.8;
+    final badge = w.filled && w.icon != null && !w.dense;
+    const cream = Color(0xFFF8F7F2);
+    final Color bg;
+    final Color fg;
+    final Color border;
+    if (w.filled) {
+      bg = onDark ? (_hover ? Colors.white : cream) : (_hover ? Color.lerp(w.background, Colors.black, 0.08)! : w.background);
+      fg = onDark ? AppTheme.forest : w.foreground;
+      border = bg;
+    } else if (onDark) {
+      bg = Colors.white.withValues(alpha: _hover ? 0.1 : 0.04);
+      fg = cream;
+      border = cream.withValues(alpha: _hover ? 0.6 : 0.3);
+    } else {
+      bg = Colors.white;
+      fg = _hover ? AppTheme.forest : AppTheme.ink;
+      border = _hover ? AppTheme.forest : HomeColors.line;
     }
-    return OutlinedButton(
-      onPressed: onPressed,
-      style: OutlinedButton.styleFrom(
-        foregroundColor: background,
-        side: BorderSide(color: background.withValues(alpha: 0.35)),
-        padding: padding,
-        shape: shape,
-        textStyle: textStyle,
-        minimumSize: Size.zero,
+    final height = w.dense ? 42.0 : 52.0;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: w.onPressed,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          height: height,
+          transform: Matrix4.translationValues(0, _hover ? -1 : 0, 0),
+          padding: EdgeInsets.fromLTRB(w.dense ? 16 : (badge ? 22 : 20), 0, badge ? 8 : (w.dense ? 16 : 20), 0),
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(w.dense ? 12 : 14),
+            border: Border.all(color: border),
+            boxShadow: [
+              if (w.filled)
+                BoxShadow(color: Color(_hover ? 0x521B4435 : 0x401B4435), blurRadius: _hover ? 30 : 24, offset: Offset(0, _hover ? 14 : 10))
+              else if (!onDark)
+                BoxShadow(color: Color(_hover ? 0x14203C31 : 0x0D203C31), blurRadius: _hover ? 24 : 2, offset: Offset(0, _hover ? 8 : 1)),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (!w.filled && w.icon != null) ...[Icon(w.icon, size: 18, color: fg), const SizedBox(width: 10)],
+              Flexible(
+                child: Text(w.label,
+                    overflow: TextOverflow.ellipsis, style: AppFonts.sans(fontSize: w.dense ? 14.5 : 15.5, fontWeight: FontWeight.w600, color: fg)),
+              ),
+              if (badge) ...[
+                const SizedBox(width: 10),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 250),
+                  transform: Matrix4.translationValues(_hover ? 3 : 0, 0, 0),
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(color: AppTheme.terra, borderRadius: BorderRadius.circular(10)),
+                  child: Icon(w.icon, size: 18, color: Colors.white),
+                ),
+              ] else if (w.filled && w.icon != null) ...[
+                const SizedBox(width: 8),
+                Icon(w.icon, size: 16, color: fg),
+              ],
+            ],
+          ),
+        ),
       ),
-      child: child,
     );
   }
 }
@@ -305,15 +379,7 @@ class SurfaceCard extends StatelessWidget {
         color: color,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(color: borderColor),
-        boxShadow: elevated
-            ? [
-                BoxShadow(
-                  color: AppTheme.ink.withValues(alpha: 0.08),
-                  blurRadius: 38,
-                  offset: const Offset(0, 24),
-                ),
-              ]
-            : null,
+        boxShadow: elevated ? const [BoxShadow(color: Color(0x14203C31), blurRadius: 24, offset: Offset(0, 8)), BoxShadow(color: Color(0x0A203C31), blurRadius: 6, offset: Offset(0, 2))] : const [BoxShadow(color: Color(0x0D203C31), blurRadius: 2, offset: Offset(0, 1))],
       ),
       child: Material(type: MaterialType.transparency, child: child),
     );

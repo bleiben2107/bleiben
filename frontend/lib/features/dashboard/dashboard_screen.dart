@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/widgets/page_layout.dart';
 import '../../core/util/date_range.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/theme/app_theme.dart';
@@ -149,7 +150,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const SizedBox(height: 12),
           _quickActions(),
           const SizedBox(height: 14),
-          _filters(d),
+          Toolbar(child: _filters(d)),
           if (_loading) const Padding(padding: EdgeInsets.only(top: 8), child: LinearProgressIndicator(minHeight: 2)),
           const SizedBox(height: 16),
           if (wide)
@@ -172,11 +173,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final h = DateTime.now().hour;
     final greet = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
     final first = widget.hostName.trim().split(' ').first;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text('$greet${first.isEmpty ? '' : ', $first'}', style: AppFonts.sans(fontSize: 26, fontWeight: FontWeight.w600)),
-      Text('${widget.membership.orgName} · ${prettyDate(d['today'] as String, year: true)}', style: AppFonts.sans(color: AppTheme.muted)),
-      const SizedBox(height: 10),
-    ]);
+    return PageHeader(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('$greet${first.isEmpty ? '' : ', $first'}', style: AppFonts.sans(fontSize: 32, fontWeight: FontWeight.w600)),
+        Text('${widget.membership.orgName} · ${prettyDate(d['today'] as String, year: true)}', style: AppFonts.sans(color: AppTheme.muted)),
+      ]),
+    );
   }
 
   Widget _alert(Map a) => Container(

@@ -499,8 +499,8 @@ export function AddPropertyWizard({ initialDraft, onExit }: { initialDraft?: Jso
 
   const footer = (progress: number, backLabel = "Back") => (
     <div style={{ background: "#fff", borderTop: "1px solid var(--sage)", flexShrink: 0 }}>
-      <div style={{ height: 4, background: "var(--border)" }}>
-        <div style={{ height: "100%", width: `${Math.min(1, Math.max(0, progress)) * 100}%`, background: CORAL }} />
+      <div style={{ height: 4, background: "var(--sage)" }}>
+        <div style={{ height: "100%", borderRadius: "0 4px 4px 0", transition: "width 0.3s ease", width: `${Math.min(1, Math.max(0, progress)) * 100}%`, background: CORAL }} />
       </div>
       <div className="row" style={{ padding: "18px 48px", justifyContent: "space-between" }}>
         <button onClick={back} style={{ background: "none", border: "none", padding: "10px 16px", fontSize: 15, fontWeight: 700, textDecoration: "underline", color: "var(--ink-soft)", cursor: "pointer" }}>
@@ -514,10 +514,10 @@ export function AddPropertyWizard({ initialDraft, onExit }: { initialDraft?: Jso
   );
 
   const page = (body: ReactNode, maxWidth: number, progress: number, backLabel = "Back", pad = "40px 24px") => (
-    <div className="col" style={{ height: "100vh", background: "var(--paper)" }}>
+    <div className="col" style={{ height: "100vh", background: "var(--canvas)" }}>
       {header}
       <div className="grow" style={{ overflowY: "auto", padding: pad }}>
-        <div style={{ maxWidth, margin: "0 auto" }}>{body}</div>
+        <div className="wizard-panel" style={{ maxWidth: maxWidth + 96 }}>{body}</div>
       </div>
       {footer(progress, backLabel)}
     </div>

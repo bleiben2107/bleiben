@@ -156,8 +156,8 @@ export function InboxScreen({ api, bookings, membership, onUnreadChanged }: { ap
 
   const listPane = (
     <div className="col" style={{ height: "100%" }}>
-      <div className="row">
-        <span className="grow" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.035em", fontSize: 24, fontWeight: 600 }}>
+      <div className="row page-head" style={{ marginBottom: 0, paddingBottom: 12 }}>
+        <span className="grow" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 30, fontWeight: 600 }}>
           Messages
         </span>
         <button id="reply-times" className="chip" style={{ cursor: "pointer", border: "1px solid var(--border)" }} onClick={() => app.openDialog<void>((close) => <ReplyTimes api={api} close={close} />, { width: 528 })}>

@@ -180,8 +180,7 @@ export function BillingScreen({ api, membership, onChanged }: { api: ApiClient; 
 
   return (
     <div style={{ padding: `20px ${wide ? 32 : 12}px` }}>
-      <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.035em", fontSize: 24, fontWeight: 600 }}>Subscription &amp; Billing</div>
-      <div style={{ height: 14 }} />
+      <div className="page-head" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 30, fontWeight: 600 }}>Subscription &amp; Billing</div>
       <div style={{ padding: 18, background: bad ? "var(--danger-soft)" : "#fff", border: `1px solid ${bad ? "var(--danger)" : "var(--border)"}`, borderRadius: "var(--r-card)" }}>
         <div className="row">
           <span id="plan-name" className="grow" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.035em", fontSize: 20, fontWeight: 600 }}>{`${s.plan_name}`}</span>

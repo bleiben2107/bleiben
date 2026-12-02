@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../core/widgets/page_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -90,14 +91,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: Padding(
         padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 18, wide ? 32 : 12, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Expanded(child: Text('Settings', style: AppFonts.sans(fontSize: 24, fontWeight: FontWeight.w600))),
+          PageHeader(child: Row(children: [
+            Expanded(child: Text('Settings', style: AppFonts.sans(fontSize: 30, fontWeight: FontWeight.w600))),
             TextButton.icon(
               onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => AccountSettingsScreen(auth: widget.auth, api: widget.api))),
               icon: const Icon(Icons.person_outline),
               label: const Text('My profile'),
             ),
-          ]),
+          ])),
           TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: [for (final t in tabs) Tab(text: t.$1)]),
           Expanded(child: TabBarView(children: [for (final t in tabs) t.$2])),
         ]),

@@ -45,55 +45,128 @@ function Split({ wide, left, right, gap = 56, flex = [1, 1], align = "center" }:
   );
 }
 
-// 1. Hero
+// 1. Hero — light two-column header, then a bento: tabbed product stage + offer/channels column.
 export function HeroSection({ onStart, onTalk, onSeePricing, onAllChannels }: { onStart: () => void; onTalk: () => void; onSeePricing: () => void; onAllChannels: () => void }) {
-  const { wide } = useHomeLayout();
-  const copy = (
-    <div className="col" style={{ alignItems: "flex-start" }}>
-      <span className="row" style={{ padding: "8px 14px", background: "#fff", borderRadius: 999, border: "1px solid var(--line)", gap: 8 }}>
-        <Icon name="cottage" fill size={16} color="var(--clay)" />
-        <span style={{ fontSize: 13.5, fontWeight: 500 }}>Built for homestays, villas &amp; holiday homes</span>
-      </span>
-      <div style={{ height: 26 }} />
-      <AccentHeadline lead="Run every stay from " accent="one calm calendar" size={60} />
-      <p style={{ maxWidth: 540, marginTop: 22, ...body(18.5) }}>Bleiben keeps Airbnb, Booking.com, Vrbo and your direct bookings in step — prices, availability and guests, updated everywhere the moment anything changes.</p>
-      <div style={{ marginTop: 26, ...body(13.5) }}>Works with the channels you already use</div>
-      <div className="wrap" style={{ gap: 8, marginTop: 10 }}>
-        {channels.map((c) => (
-          <span key={c.name} className="row" style={{ gap: 6, padding: "8px 12px", background: "#fff", borderRadius: 12, border: "1px solid var(--line)" }}>
-            <Icon name={c.icon} size={16} color={c.color} fill />
-            <span style={{ fontSize: 13, fontWeight: 500 }}>{c.name}</span>
-          </span>
-        ))}
-        <button title="See all supported channels" onClick={onAllChannels} style={{ padding: "8px 12px", background: "#fff", borderRadius: 12, border: "1px solid var(--line)", fontSize: 13, fontWeight: 600, color: "var(--forest)", cursor: "pointer" }}>
-          {`+${supportedChannels.length - channels.length} more`}
-        </button>
-      </div>
-      <div className="wrap" style={{ gap: 12, marginTop: 34 }}>
-        <PillButton label="Start free trial" icon="arrow_forward" onPressed={onStart} />
-        <PillButton label="Talk to our team" icon="headset_mic" filled={false} onPressed={onTalk} />
-      </div>
-      <div className="wrap" style={{ gap: 4, marginTop: 14 }}>
-        <span style={body(13.5)}>No card needed · Cancel anytime ·</span>
-        <button className="link-btn" onClick={onSeePricing} style={{ fontSize: 13.5, textDecoration: "underline", padding: "0 4px" }}>
-          See pricing
-        </button>
-      </div>
-      {offerIsLive() ? (
-        <div style={{ marginTop: 22 }}>
-          <OfferCard onSeePricing={onSeePricing} />
-        </div>
-      ) : null}
-    </div>
-  );
+  const { wide, medium, gutter } = useHomeLayout();
+  const [tab, setTab] = useState(0);
+  const stages: [string, string][] = [
+    ["sync_alt", "Channel sync"],
+    ["calendar_month", "Calendar"],
+    ["smartphone", "On your phone"],
+  ];
   return (
-    <SectionShell vertical={80} gradient="linear-gradient(135deg, #fff, #FBF6EE, #EFF5F1)">
-      <Split wide={wide} left={copy} right={<ChannelSyncBoard />} flex={[5, 6]} />
-    </SectionShell>
+    <section className="hero-v3" style={{ padding: `${medium ? 64 : 40}px ${gutter}px ${medium ? 80 : 48}px` }}>
+      <div style={{ maxWidth: HOME_MAX, margin: "0 auto", position: "relative" }}>
+        <div className={wide ? "row" : "col"} style={{ gap: wide ? 56 : 28, alignItems: wide ? "flex-end" : "flex-start" }}>
+          <div className="col rise" style={{ flex: 7, minWidth: 0, alignItems: "flex-start" }}>
+            <span className="row hero-badge">
+              <i className="live-dot" />
+              <span>Built for homestays, villas &amp; holiday homes</span>
+            </span>
+            <div style={{ height: 22 }} />
+            <AccentHeadline lead="Run every stay from " accent="one calm calendar" size={68} />
+            <p style={{ maxWidth: 600, marginTop: 20, ...body(18.5) }}>Bleiben keeps Airbnb, Booking.com, Vrbo and your direct bookings in step — prices, availability and guests, updated everywhere the moment anything changes.</p>
+          </div>
+          <div className="col rise" style={{ flex: 5, minWidth: 0, gap: 14, alignItems: wide ? "stretch" : "flex-start", animationDelay: "0.12s" }}>
+            <div className="wrap" style={{ gap: 10 }}>
+              <button className="cta cta-primary" onClick={onStart}>
+                Start free trial
+                <span className="cta-ico">
+                  <Icon name="arrow_forward" size={18} />
+                </span>
+              </button>
+              <button className="cta cta-secondary" onClick={onTalk}>
+                <Icon name="headset_mic" size={18} />
+                Talk to our team
+              </button>
+            </div>
+            <div className="wrap" style={{ gap: 4 }}>
+              <span style={body(13.5)}>No card needed · Cancel anytime ·</span>
+              <button className="link-btn" onClick={onSeePricing} style={{ fontSize: 13.5, textDecoration: "underline", padding: "0 4px" }}>
+                See pricing
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div className="hero-bento" style={{ gridTemplateColumns: wide ? "minmax(0, 1fr) 320px" : "minmax(0, 1fr)", marginTop: medium ? 44 : 28 }}>
+          <div className="hero-stage rise" style={{ animationDelay: "0.2s" }}>
+            <div className="row stage-tabs" role="tablist">
+              {stages.map(([icon, label], i) => (
+                <button key={label} role="tab" aria-selected={tab === i} className={`stage-tab${tab === i ? " on" : ""}`} onClick={() => setTab(i)}>
+                  <Icon name={icon} size={17} />
+                  {label}
+                </button>
+              ))}
+            </div>
+            <TiltFrame>
+              <div className="row hero-frame-bar">
+                <span />
+                <span />
+                <span />
+                <i className="live-dot" title="Live sync" />
+              </div>
+              <div key={tab} className="stage-swap" style={{ padding: medium ? 18 : 10 }}>
+                {tab === 0 ? (
+                  <ChannelSyncBoard />
+                ) : tab === 1 ? (
+                  <CalendarMock />
+                ) : (
+                  <div className="center" style={{ padding: "8px 0", background: "var(--mist)", borderRadius: 14 }}>
+                    <PhoneCalendarMock />
+                  </div>
+                )}
+              </div>
+            </TiltFrame>
+          </div>
+          <div className="col" style={{ gap: 16 }}>
+            {offerIsLive() ? (
+              <div className="hero-offer rise" style={{ animationDelay: "0.28s" }}>
+                <OfferCard onSeePricing={onSeePricing} />
+              </div>
+            ) : null}
+            <div className="hero-side rise" style={{ animationDelay: "0.34s" }}>
+              <div className="eyebrow" style={{ color: "var(--muted)" }}>
+                Works with the channels you already use
+              </div>
+              <div className="wrap" style={{ gap: 8, marginTop: 12 }}>
+                {channels.map((c) => (
+                  <span key={c.name} className="row channel-chip">
+                    <Icon name={c.icon} size={16} color={c.color} fill />
+                    {c.name}
+                  </span>
+                ))}
+                <button title="See all supported channels" className="channel-chip more" onClick={onAllChannels}>
+                  {`+${supportedChannels.length - channels.length} more`}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 }
 
-// 2. Feature tiles
+/** App-window frame that tilts gently toward the pointer (flat for touch and reduced motion). */
+function TiltFrame({ children, style }: { children: ReactNode; style?: React.CSSProperties }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [t, setT] = useState("");
+  const move = (e: React.MouseEvent) => {
+    const r = ref.current?.getBoundingClientRect();
+    if (!r || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const x = (e.clientX - r.left) / r.width - 0.5;
+    const y = (e.clientY - r.top) / r.height - 0.5;
+    setT(`perspective(1400px) rotateX(${(-y * 4).toFixed(2)}deg) rotateY(${(x * 5).toFixed(2)}deg) translateY(-4px)`);
+  };
+  return (
+    <div ref={ref} className="hero-frame rise" onMouseMove={move} onMouseLeave={() => setT("")} style={{ animationDelay: "0.34s", ...style, transform: t || undefined }}>
+      {children}
+    </div>
+  );
+}
+
+// 2. Feature tiles — numbered, with a terra index and a hairline top rule.
 export function FeatureTilesSection({ id }: { id: string }) {
   const tiles: [string, string, string][] = [
     ["sync_alt", "Channel sync", "Prices and availability pushed to every channel in real time."],
@@ -104,20 +177,19 @@ export function FeatureTilesSection({ id }: { id: string }) {
     ["groups_2", "Team access", "Invite co-hosts and staff with the right permissions."],
   ];
   return (
-    <SectionShell vertical={72} id={id}>
+    <SectionShell vertical={88} id={id}>
       <SectionIntro eyebrow="Everything in one place" lead="The tools hosts reach for " accent="every single day" />
-      <div style={{ height: 44 }} />
+      <div style={{ height: 40 }} />
       <ResponsiveGrid minItemWidth={300}>
-        {tiles.map(([icon, t, text]) => (
-          <SurfaceCard key={t} elevated={false} padding={22}>
-            <div className="row" style={{ gap: 16, alignItems: "flex-start" }}>
-              <IconBadge icon={icon} />
-              <div>
-                <div style={title(17)}>{t}</div>
-                <div style={{ marginTop: 4, ...body(14.5) }}>{text}</div>
-              </div>
+        {tiles.map(([icon, t, text], i) => (
+          <div key={t} className="feature-tile">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <span style={{ fontFamily: "var(--font-display)", fontSize: 13, fontWeight: 600, letterSpacing: 1.2, color: "var(--clay)" }}>{String(i + 1).padStart(2, "0")}</span>
+              <IconBadge icon={icon} size={40} />
             </div>
-          </SurfaceCard>
+            <div style={{ marginTop: 22, ...title(19) }}>{t}</div>
+            <div style={{ marginTop: 6, ...body(14.5) }}>{text}</div>
+          </div>
         ))}
       </ResponsiveGrid>
     </SectionShell>
@@ -617,7 +689,7 @@ export function EverythingSection({ onStart }: { onStart: () => void }) {
     </div>
   );
   const card = (t: string, text: string, visual: ReactNode) => (
-    <div key={t} className="col" style={{ padding: 26, background: "var(--mist)", borderRadius: 24 }}>
+    <div key={t} className="col hover-lift" style={{ padding: 26, background: "#fff", border: "1px solid var(--line)", boxShadow: "var(--elev-1)", borderRadius: 20 }}>
       <div className="center" style={{ height: 210 }}>
         {visual}
       </div>
@@ -706,7 +778,10 @@ export function ReviewsSection({ id }: { id: string }) {
       <div style={{ height: 32 }} />
       <div ref={ref} className="row hide-scrollbar" style={{ gap: 18, overflowX: "auto", alignItems: "stretch", scrollbarWidth: "none" }} onScroll={(e) => setCurrent(Math.min(reviews.length - 1, Math.max(0, Math.round(e.currentTarget.scrollLeft / stride))))}>
         {reviews.map(([name, role, quote]) => (
-          <SurfaceCard key={name} elevated={false} padding={24} style={{ width: 340, height: 250, flexShrink: 0, display: "flex", flexDirection: "column" }}>
+          <SurfaceCard key={name} elevated={false} padding={24} style={{ width: 340, height: 250, flexShrink: 0, display: "flex", flexDirection: "column", position: "relative" }}>
+            <span className="quote-mark" aria-hidden>
+              “
+            </span>
             <div className="row">
               {Array.from({ length: 5 }, (_, i) => (
                 <Icon key={i} name="star" fill size={18} color="var(--clay)" />
@@ -770,7 +845,7 @@ export function FaqSection({ id, onDemo }: { id: string; onDemo: () => void }) {
   const [showAll, setShowAll] = useState(false);
   const shown = showAll ? faqs : faqs.slice(0, 6);
   const intro = (
-    <div>
+    <div style={wide ? { position: "sticky", top: 24 } : undefined}>
       <SectionIntro centered={false} eyebrow="FAQ" lead="Frequently asked " accent="questions" />
       <div style={{ marginTop: 16, ...body() }}>Can’t find what you need?</div>
       <div style={{ height: 12 }} />
@@ -801,12 +876,12 @@ export function FinalCtaSection({ onStart, onTalk }: { onStart: () => void; onTa
   const { medium } = useHomeLayout();
   return (
     <SectionShell vertical={40}>
-      <div className="col" style={{ alignItems: "center", padding: medium ? "64px 56px" : "40px 24px", borderRadius: 32, background: "linear-gradient(135deg, var(--forest), #173A2C)" }}>
+      <div className="col cta-stage" style={{ alignItems: "center", padding: medium ? "72px 56px" : "44px 24px" }}>
         <AccentHeadline lead="One platform. Every booking. " accent="More profit." align="center" dark accentColor="#F2B28E" />
         <div style={{ marginTop: 16, textAlign: "center", ...body(17, "rgba(255,255,255,.7)") }}>Set up in an afternoon. Free for 14 days, no card needed.</div>
         <div className="wrap" style={{ justifyContent: "center", gap: 12, marginTop: 30 }}>
-          <PillButton label="Start free trial" icon="arrow_forward" background="#fff" foreground="var(--forest)" onPressed={onStart} />
-          <PillButton label="Talk to our team" filled={false} background="#ffffff" onPressed={onTalk} />
+          <PillButton label="Start free trial" icon="arrow_forward" background="#f8f7f2" foreground="var(--forest)" onPressed={onStart} />
+          <PillButton label="Talk to our team" icon="headset_mic" filled={false} background="#ffffff" onPressed={onTalk} />
         </div>
       </div>
     </SectionShell>
@@ -826,7 +901,7 @@ export function GuidesSection({ id, onOpen }: { id: string; onOpen: (t: string) 
       <div style={{ height: 28 }} />
       <div className="row" style={{ gap: 16, overflowX: "auto", paddingBottom: 4 }}>
         {guides.map(([tag, t, icon]) => (
-          <button key={t} onClick={() => onOpen(t)} className="col hover-lift" style={{ width: 290, height: 210, flexShrink: 0, padding: 22, background: "#fff", borderRadius: 20, border: "none", textAlign: "left", cursor: "pointer", color: "inherit" }}>
+          <button key={t} onClick={() => onOpen(t)} className="col hover-lift" style={{ width: 290, height: 210, flexShrink: 0, padding: 22, background: "#fff", borderRadius: 20, border: "1px solid var(--line)", boxShadow: "var(--elev-1)", textAlign: "left", cursor: "pointer", color: "inherit" }}>
             <div className="row" style={{ gap: 10 }}>
               <IconBadge icon={icon} color="var(--clay)" size={36} />
               <span style={{ fontSize: 11.5, letterSpacing: 1.2, fontWeight: 600, color: "var(--clay)" }}>{tag.toUpperCase()}</span>

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/page_layout.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/network/api_client.dart';
@@ -189,10 +190,10 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
       child: Padding(
         padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 18, wide ? 32 : 12, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
+          PageHeader(child: Row(children: [
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('Channel Manager', style: AppFonts.sans(fontSize: 24, fontWeight: FontWeight.w600)),
+                Text('Channel Manager', style: AppFonts.sans(fontSize: 30, fontWeight: FontWeight.w600)),
                 Text('Sync Airbnb, Booking.com and other calendars with iCal links. iCal isn\'t instant — calendars refresh every ${d['sync_every_minutes']} minutes.',
                     style: AppFonts.sans(color: AppTheme.muted)),
               ]),
@@ -202,7 +203,7 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
                 width: 200,
                 child: ElevatedButton.icon(key: const Key('connect-calendar'), onPressed: _busy ? null : () => _connect(), icon: const Icon(Icons.add_link), label: const Text('Connect calendar')),
               ),
-          ]),
+          ])),
           if (_busy) const LinearProgressIndicator(minHeight: 2),
           const SizedBox(height: 8),
           TabBar(isScrollable: true, tabAlignment: TabAlignment.start, tabs: [

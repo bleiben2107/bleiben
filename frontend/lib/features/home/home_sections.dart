@@ -37,89 +37,49 @@ class HeroSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final wide = HomeLayout.isWide(context);
+    final medium = HomeLayout.isMedium(context);
+
     final copy = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.fromLTRB(12, 7, 14, 7),
           decoration: BoxDecoration(
             color: Colors.white,
             borderRadius: BorderRadius.circular(999),
             border: Border.all(color: HomeColors.line),
+            boxShadow: const [BoxShadow(color: Color(0x0D203C31), blurRadius: 2, offset: Offset(0, 1))],
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.cottage_rounded, size: 16, color: AppTheme.clay),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  'Built for homestays, villas & holiday homes',
-                  style: AppFonts.sans(
-                      fontSize: 13.5, fontWeight: FontWeight.w500),
-                ),
-              ),
+              const _LiveDot(),
+              const SizedBox(width: 10),
+              Flexible(child: Text('Built for homestays, villas & holiday homes', style: AppFonts.sans(fontSize: 13.5, fontWeight: FontWeight.w500))),
             ],
           ),
         ),
-        const SizedBox(height: 26),
-        const AccentHeadline(
-          lead: 'Run every stay from ',
-          accent: 'one calm calendar',
-          size: 60,
-        ),
         const SizedBox(height: 22),
+        const AccentHeadline(lead: 'Run every stay from ', accent: 'one calm calendar', size: 68),
+        const SizedBox(height: 20),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 540),
+          constraints: const BoxConstraints(maxWidth: 600),
           child: Text(
             'Bleiben keeps Airbnb, Booking.com, Vrbo and your direct bookings in step — '
             'prices, availability and guests, updated everywhere the moment anything changes.',
             style: _body(size: 18.5),
           ),
         ),
-        const SizedBox(height: 26),
-        Text('Works with the channels you already use',
-            style: _body(size: 13.5)),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final c in kChannels) _ChannelChip(c),
-            ActionChip(
-              tooltip: 'See all supported channels',
-              onPressed: onAllChannels,
-              label:
-                  Text('+${kSupportedChannels.length - kChannels.length} more'),
-              labelStyle: AppFonts.sans(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.forest),
-              backgroundColor: Colors.white,
-              side: const BorderSide(color: HomeColors.line),
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12)),
-            ),
-          ],
-        ),
-        const SizedBox(height: 34),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            PillButton(
-              label: 'Start free trial',
-              icon: Icons.arrow_forward_rounded,
-              onPressed: onStart,
-            ),
-            PillButton(
-              label: 'Talk to our team',
-              icon: Icons.headset_mic_outlined,
-              filled: false,
-              onPressed: onTalk,
-            ),
-          ],
-        ),
+      ],
+    );
+
+    final actions = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(spacing: 10, runSpacing: 10, children: [
+          _CtaButton.primary(label: 'Start free trial', onPressed: onStart),
+          _CtaButton.secondary(label: 'Talk to our team', icon: Icons.headset_mic_outlined, onPressed: onTalk),
+        ]),
         const SizedBox(height: 14),
         Wrap(
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -128,48 +88,296 @@ class HeroSection extends StatelessWidget {
             Text('No card needed · Cancel anytime ·', style: _body(size: 13.5)),
             TextButton(
               onPressed: onSeePricing,
-              style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  minimumSize: Size.zero),
+              style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 4), minimumSize: Size.zero),
               child: Text('See pricing',
-                  style: AppFonts.sans(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.forest,
-                      decoration: TextDecoration.underline)),
+                  style: AppFonts.sans(fontSize: 13.5, fontWeight: FontWeight.w600, color: AppTheme.forest, decoration: TextDecoration.underline)),
             ),
           ],
         ),
-        if (kLaunchOffer.isLive) ...[
-          const SizedBox(height: 22),
-          OfferCard(offer: kLaunchOffer, onSeePricing: onSeePricing),
-        ],
       ],
     );
 
-    return SectionShell(
-      vertical: 80,
-      gradient: const LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [Colors.white, Color(0xFFFBF6EE), Color(0xFFEFF5F1)],
-      ),
-      child: wide
-          ? Row(
-              children: [
-                Expanded(flex: 5, child: copy),
-                const SizedBox(width: 56),
-                const Expanded(flex: 6, child: ChannelSyncBoard()),
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                copy,
-                const SizedBox(height: 44),
-                const ChannelSyncBoard()
-              ],
+    final channelsCard = _SideCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('WORKS WITH THE CHANNELS YOU ALREADY USE',
+            style: AppFonts.sans(fontSize: 11, fontWeight: FontWeight.w600, letterSpacing: 1, color: HomeColors.muted)),
+        const SizedBox(height: 12),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final c in kChannels) _ChannelChip(c),
+          Tooltip(
+            message: 'See all supported channels',
+            child: Material(
+              color: AppTheme.paper,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: const BorderSide(color: HomeColors.line)),
+              child: InkWell(
+                onTap: onAllChannels,
+                borderRadius: BorderRadius.circular(10),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  child: Text('+${kSupportedChannels.length - kChannels.length} more',
+                      style: AppFonts.sans(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.forest)),
+                ),
+              ),
             ),
+          ),
+        ]),
+      ]),
+    );
+
+    final side = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (kLaunchOffer.isLive) ...[
+          _Rise(delay: 280, child: OfferCard(offer: kLaunchOffer, onSeePricing: onSeePricing)),
+          const SizedBox(height: 16),
+        ],
+        _Rise(delay: 340, child: channelsCard),
+      ],
+    );
+
+    return Container(
+      width: double.infinity,
+      decoration: const BoxDecoration(
+        color: AppTheme.paper,
+        gradient: RadialGradient(center: Alignment(0.8, -1.2), radius: 1.2, colors: [Color(0x296C965D), Color(0x00F8F7F2)]),
+      ),
+      padding: EdgeInsets.fromLTRB(HomeLayout.gutter(context), medium ? 64 : 40, HomeLayout.gutter(context), medium ? 80 : 48),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: HomeLayout.maxWidth),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (wide)
+                Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Expanded(flex: 7, child: _Rise(delay: 0, child: copy)),
+                  const SizedBox(width: 56),
+                  Expanded(flex: 5, child: _Rise(delay: 120, child: actions)),
+                ])
+              else ...[
+                _Rise(delay: 0, child: copy),
+                const SizedBox(height: 28),
+                _Rise(delay: 120, child: actions),
+              ],
+              SizedBox(height: medium ? 44 : 28),
+              if (wide)
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Expanded(child: _Rise(delay: 200, child: _HeroStage())),
+                  const SizedBox(width: 16),
+                  SizedBox(width: 320, child: side),
+                ])
+              else ...[
+                const _Rise(delay: 200, child: _HeroStage()),
+                const SizedBox(height: 16),
+                side,
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Dark stage with tabs that switch between the live product previews.
+class _HeroStage extends StatefulWidget {
+  const _HeroStage();
+
+  @override
+  State<_HeroStage> createState() => _HeroStageState();
+}
+
+class _HeroStageState extends State<_HeroStage> {
+  int _tab = 0;
+
+  static const _tabs = [
+    (Icons.sync_alt_rounded, 'Channel sync'),
+    (Icons.calendar_month_outlined, 'Calendar'),
+    (Icons.smartphone_outlined, 'On your phone'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final medium = HomeLayout.isMedium(context);
+    final preview = switch (_tab) {
+      0 => const ChannelSyncBoard(),
+      1 => const CalendarMock(),
+      _ => Container(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          decoration: BoxDecoration(color: HomeColors.mist, borderRadius: BorderRadius.circular(14)),
+          child: const Center(child: PhoneCalendarMock()),
+        ),
+    };
+    final frame = Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [BoxShadow(color: Color(0x40173A2D), blurRadius: 40, offset: Offset(0, 16))],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: const BoxDecoration(color: AppTheme.canvas, border: Border(bottom: BorderSide(color: HomeColors.line))),
+            child: Row(children: [
+              for (var i = 0; i < 3; i++)
+                Container(
+                  width: 10,
+                  height: 10,
+                  margin: const EdgeInsets.only(right: 7),
+                  decoration: const BoxDecoration(color: AppTheme.borderStrong, shape: BoxShape.circle),
+                ),
+              const Spacer(),
+              const Tooltip(message: 'Live sync', child: _LiveDot()),
+            ]),
+          ),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 300),
+            child: Padding(key: ValueKey(_tab), padding: EdgeInsets.all(medium ? 18 : 10), child: preview),
+          ),
+        ],
+      ),
+    );
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 18),
+      decoration: BoxDecoration(
+        color: HomeColors.night,
+        borderRadius: BorderRadius.circular(24),
+        gradient: const RadialGradient(center: Alignment(0.6, -1), radius: 1.1, colors: [Color(0x476C965D), HomeColors.night]),
+        boxShadow: const [BoxShadow(color: Color(0x40173A2D), blurRadius: 60, offset: Offset(0, 30))],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: const Color(0x0FFFFFFF),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0x14FFFFFF)),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                for (var i = 0; i < _tabs.length; i++)
+                  Padding(
+                    padding: EdgeInsets.only(right: i < _tabs.length - 1 ? 6 : 0),
+                    child: Material(
+                      color: _tab == i ? AppTheme.paper : Colors.transparent,
+                      borderRadius: BorderRadius.circular(9),
+                      child: InkWell(
+                        onTap: () => setState(() => _tab = i),
+                        borderRadius: BorderRadius.circular(9),
+                        hoverColor: const Color(0x14FFFFFF),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Icon(_tabs[i].$1, size: 17, color: _tab == i ? AppTheme.forest : const Color(0xB8F8F7F2)),
+                            const SizedBox(width: 7),
+                            Text(_tabs[i].$2,
+                                style: AppFonts.sans(
+                                    fontSize: 13.5, fontWeight: FontWeight.w600, color: _tab == i ? AppTheme.forest : const Color(0xB8F8F7F2))),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 14),
+          _TiltFrame(child: frame),
+        ],
+      ),
+    );
+  }
+}
+
+/// White side card beside the stage.
+class _SideCard extends StatelessWidget {
+  const _SideCard({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: HomeColors.line),
+        boxShadow: const [BoxShadow(color: Color(0x0D203C31), blurRadius: 2, offset: Offset(0, 1))],
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Hero call-to-action: solid forest with a terra arrow badge, or white outlined.
+class _CtaButton extends StatefulWidget {
+  const _CtaButton.primary({required this.label, required this.onPressed}) : primary = true, icon = null;
+  const _CtaButton.secondary({required this.label, required this.onPressed, this.icon}) : primary = false;
+
+  final String label;
+  final VoidCallback onPressed;
+  final bool primary;
+  final IconData? icon;
+
+  @override
+  State<_CtaButton> createState() => _CtaButtonState();
+}
+
+class _CtaButtonState extends State<_CtaButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.primary;
+    final fg = p ? Colors.white : (_hover ? AppTheme.forest : AppTheme.ink);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onPressed,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          height: 52,
+          transform: Matrix4.translationValues(0, _hover ? -1 : 0, 0),
+          padding: EdgeInsets.fromLTRB(p ? 22 : 20, 8, p ? 8 : 20, 8),
+          decoration: BoxDecoration(
+            color: p ? (_hover ? const Color(0xFF23533F) : AppTheme.forest) : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: p ? AppTheme.forest : (_hover ? AppTheme.forest : HomeColors.line)),
+            boxShadow: [
+              BoxShadow(
+                color: p ? Color(_hover ? 0x521B4435 : 0x401B4435) : Color(_hover ? 0x14203C31 : 0x0D203C31),
+                blurRadius: p ? (_hover ? 30 : 24) : (_hover ? 24 : 2),
+                offset: Offset(0, p ? (_hover ? 14 : 10) : (_hover ? 8 : 1)),
+              ),
+            ],
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (!p && widget.icon != null) ...[Icon(widget.icon, size: 18, color: fg), const SizedBox(width: 10)],
+            Text(widget.label, style: AppFonts.sans(fontSize: 15.5, fontWeight: FontWeight.w600, color: fg)),
+            if (p) ...[
+              const SizedBox(width: 10),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 250),
+                transform: Matrix4.translationValues(_hover ? 3 : 0, 0, 0),
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(color: AppTheme.terra, borderRadius: BorderRadius.circular(10)),
+                child: const Icon(Icons.arrow_forward_rounded, size: 18, color: Colors.white),
+              ),
+            ],
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -182,10 +390,10 @@ class _ChannelChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        color: AppTheme.paper,
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: HomeColors.line),
       ),
       child: Row(
@@ -193,11 +401,127 @@ class _ChannelChip extends StatelessWidget {
         children: [
           Icon(channel.icon, size: 16, color: channel.color),
           const SizedBox(width: 6),
-          Text(channel.name,
-              style: AppFonts.sans(
-                  fontSize: 13, fontWeight: FontWeight.w500)),
+          Text(channel.name, style: AppFonts.sans(fontSize: 13, fontWeight: FontWeight.w500)),
         ],
       ),
+    );
+  }
+}
+
+/// Fades and slides its child up once, [delay] ms after first build.
+class _Rise extends StatefulWidget {
+  const _Rise({required this.delay, required this.child});
+
+  final int delay;
+  final Widget child;
+
+  @override
+  State<_Rise> createState() => _RiseState();
+}
+
+class _RiseState extends State<_Rise> {
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(Duration(milliseconds: 60 + widget.delay), () {
+      if (mounted) setState(() => _shown = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.of(context).disableAnimations;
+    return AnimatedOpacity(
+      opacity: _shown || reduce ? 1 : 0,
+      duration: const Duration(milliseconds: 700),
+      curve: Curves.easeOutCubic,
+      child: AnimatedSlide(
+        offset: _shown || reduce ? Offset.zero : const Offset(0, 0.12),
+        duration: const Duration(milliseconds: 750),
+        curve: const Cubic(0.2, 0.7, 0.2, 1),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// App-window frame that tilts gently toward the pointer.
+class _TiltFrame extends StatefulWidget {
+  const _TiltFrame({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_TiltFrame> createState() => _TiltFrameState();
+}
+
+class _TiltFrameState extends State<_TiltFrame> {
+  Offset _p = Offset.zero;
+  bool _in = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = Matrix4.identity()
+      ..setEntry(3, 2, 1 / 1400)
+      ..rotateX(_in ? -_p.dy * 4 * 3.14159 / 180 : 0)
+      ..rotateY(_in ? _p.dx * 5 * 3.14159 / 180 : 0);
+    return MouseRegion(
+      onHover: (e) {
+        final box = context.findRenderObject() as RenderBox?;
+        if (box == null || MediaQuery.of(context).disableAnimations) return;
+        final s = box.size;
+        setState(() {
+          _in = true;
+          _p = Offset(e.localPosition.dx / s.width - 0.5, e.localPosition.dy / s.height - 0.5);
+        });
+      },
+      onExit: (_) => setState(() => _in = false),
+      child: TweenAnimationBuilder<Matrix4>(
+        tween: Matrix4Tween(end: _in ? (m..translateByDouble(0.0, -4.0, 0.0, 1.0)) : Matrix4.identity()),
+        duration: const Duration(milliseconds: 250),
+        curve: Curves.easeOut,
+        builder: (context, value, child) => Transform(transform: value, alignment: Alignment.center, child: child),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Pulsing green dot shown in the framed window's title bar.
+class _LiveDot extends StatefulWidget {
+  const _LiveDot();
+
+  @override
+  State<_LiveDot> createState() => _LiveDotState();
+}
+
+class _LiveDotState extends State<_LiveDot> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 2))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      builder: (context, _) {
+        final t = (_c.value / 0.7).clamp(0.0, 1.0);
+        return Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: AppTheme.success,
+            shape: BoxShape.circle,
+            boxShadow: [BoxShadow(color: AppTheme.success.withValues(alpha: 0.55 * (1 - t)), spreadRadius: 8 * t)],
+          ),
+        );
+      },
     );
   }
 }
@@ -243,7 +567,7 @@ class FeatureTilesSection extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SectionShell(
-      vertical: 72,
+      vertical: 88,
       child: Column(
         children: [
           const SectionIntro(
@@ -251,35 +575,73 @@ class FeatureTilesSection extends StatelessWidget {
             lead: 'The tools hosts reach for ',
             accent: 'every single day',
           ),
-          const SizedBox(height: 44),
+          const SizedBox(height: 40),
           ResponsiveGrid(
             minItemWidth: 300,
             children: [
-              for (final (icon, title, text) in _tiles)
-                SurfaceCard(
-                  elevated: false,
-                  padding: const EdgeInsets.all(22),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      IconBadge(icon),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(title, style: _title(size: 17)),
-                            const SizedBox(height: 4),
-                            Text(text, style: _body(size: 14.5)),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              for (final (i, (icon, title, text)) in _tiles.indexed)
+                _NumberedTile(index: i + 1, icon: icon, title: title, text: text),
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Numbered feature tile: terra index, icon, forest top rule.
+class _NumberedTile extends StatefulWidget {
+  const _NumberedTile({required this.index, required this.icon, required this.title, required this.text});
+
+  final int index;
+  final IconData icon;
+  final String title;
+  final String text;
+
+  @override
+  State<_NumberedTile> createState() => _NumberedTileState();
+}
+
+class _NumberedTileState extends State<_NumberedTile> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        transform: Matrix4.translationValues(0, _hover ? -2 : 0, 0),
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(4), bottom: Radius.circular(16)),
+          border: const Border(
+            top: BorderSide(color: AppTheme.forest, width: 2),
+            left: BorderSide(color: HomeColors.line),
+            right: BorderSide(color: HomeColors.line),
+            bottom: BorderSide(color: HomeColors.line),
+          ),
+          boxShadow: _hover
+              ? const [BoxShadow(color: Color(0x14203C31), blurRadius: 24, offset: Offset(0, 8))]
+              : const [BoxShadow(color: Color(0x0D203C31), blurRadius: 2, offset: Offset(0, 1))],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Text(widget.index.toString().padLeft(2, '0'),
+                  style: AppFonts.display(fontSize: 13, fontWeight: FontWeight.w600, letterSpacing: 1.2, color: AppTheme.clay)),
+              const Spacer(),
+              IconBadge(widget.icon, size: 40),
+            ]),
+            const SizedBox(height: 22),
+            Text(widget.title, style: _title(size: 19)),
+            const SizedBox(height: 6),
+            Text(widget.text, style: _body(size: 14.5)),
+          ],
+        ),
       ),
     );
   }
@@ -1667,7 +2029,8 @@ class _ReviewsSectionState extends State<ReviewsSection> {
                 final (name, role, quote) = _reviews[i];
                 return SizedBox(
                   width: 340,
-                  child: SurfaceCard(
+                  child: Stack(children: [
+                    SurfaceCard(
                     elevated: false,
                     padding: const EdgeInsets.all(24),
                     child: Column(
@@ -1718,6 +2081,14 @@ class _ReviewsSectionState extends State<ReviewsSection> {
                       ],
                     ),
                   ),
+                    Positioned(
+                      top: 2,
+                      right: 18,
+                      child: IgnorePointer(
+                        child: Text('“', style: AppFonts.display(fontSize: 84, fontStyle: FontStyle.italic, height: 1, color: const Color(0x2EBC7457))),
+                      ),
+                    ),
+                  ]),
                 );
               },
             ),
@@ -1772,12 +2143,14 @@ class FinalCtaSection extends StatelessWidget {
           vertical: HomeLayout.isMedium(context) ? 64 : 40,
         ),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(32),
-          gradient: const LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [AppTheme.forest, Color(0xFF173A2C)],
+          borderRadius: BorderRadius.circular(28),
+          color: HomeColors.night,
+          gradient: const RadialGradient(
+            center: Alignment(0.6, -1.2),
+            radius: 1.3,
+            colors: [Color(0x596C965D), HomeColors.night],
           ),
+          boxShadow: const [BoxShadow(color: Color(0x40173A2D), blurRadius: 60, offset: Offset(0, 30))],
         ),
         child: Column(
           children: [
@@ -1809,6 +2182,7 @@ class FinalCtaSection extends StatelessWidget {
                 ),
                 PillButton(
                   label: 'Talk to our team',
+                  icon: Icons.headset_mic_outlined,
                   filled: false,
                   background: Colors.white,
                   onPressed: onTalk,

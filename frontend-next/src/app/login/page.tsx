@@ -207,12 +207,12 @@ function LoginScreen() {
   ) : null;
 
   return (
-    <div style={{ minHeight: "100vh" }}>
+    <div style={{ minHeight: "100vh", background: "var(--canvas)" }}>
       <div style={{ height: 56, padding: "8px 4px" }}>
         <IconButton icon="arrow_back" title="Back" onClick={() => (sent ? setSent(null) : router.back())} />
       </div>
       <div className="center" style={{ padding: "8px 28px 40px" }}>
-        <div className="col" style={{ width: "100%", maxWidth: 440 }}>
+        <div className="col auth-card" style={{ width: "100%", maxWidth: 480 }}>
           <div className="display" style={{ fontFamily: "var(--font-display)", fontSize: 44, fontWeight: 600, letterSpacing: -2.4, textAlign: "center" }} aria-label="Bleiben">
             bleiben<span style={{ color: "var(--terra)", letterSpacing: 0 }}>.</span>
           </div>
