@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/page_layout.dart';
 import 'package:flutter/services.dart';
 import 'package:bleiben/core/theme/app_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -102,7 +103,7 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
         );
 
         return Scaffold(
-          backgroundColor: AppTheme.paper,
+          backgroundColor: AppTheme.canvas,
           body: Column(
             children: [
               _TopBar(
@@ -121,17 +122,17 @@ class _AccountSettingsScreenState extends State<AccountSettingsScreen> {
                           ? Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                SizedBox(width: 304, child: sidebar),
-                                const SizedBox(width: 60),
-                                Expanded(child: content),
+                                SizedBox(width: 304, child: SurfacePanel(radius: 16, padding: const EdgeInsets.all(24), child: sidebar)),
+                                const SizedBox(width: 28),
+                                Expanded(child: SurfacePanel(radius: 16, padding: const EdgeInsets.all(24), child: content)),
                               ],
                             )
                           : Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                sidebar,
+                                SurfacePanel(radius: 16, padding: const EdgeInsets.all(24), child: sidebar),
                                 const SizedBox(height: 20),
-                                content,
+                                SurfacePanel(radius: 16, padding: const EdgeInsets.all(24), child: content),
                               ],
                             ),
                     ),

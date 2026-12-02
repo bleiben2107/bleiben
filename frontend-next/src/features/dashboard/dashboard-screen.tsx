@@ -563,9 +563,10 @@ export function DashboardScreen({ api, membership, hostName, onOpenSection, onAd
 
   return (
     <div style={{ padding: `20px ${wide ? 32 : 12}px` }}>
-      <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.035em", fontSize: 26, fontWeight: 600 }}>{`${greet}${first ? `, ${first}` : ""}`}</div>
-      <div className="muted">{`${membership.orgName} · ${prettyDate(d.today, true)}`}</div>
-      <div style={{ height: 10 }} />
+      <div className="page-head">
+        <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 32, fontWeight: 600 }}>{`${greet}${first ? `, ${first}` : ""}`}</div>
+        <div className="muted">{`${membership.orgName} · ${prettyDate(d.today, true)}`}</div>
+      </div>
       {(d.alerts as Json[]).map((a, i) => (
         <div key={i} className="row" style={{ marginBottom: 8, padding: "10px 14px", background: "var(--warning-soft)", borderRadius: 10, gap: 10 }}>
           <Icon name="info" size={18} color="var(--warning-ink)" />
@@ -580,7 +581,7 @@ export function DashboardScreen({ api, membership, hostName, onOpenSection, onAd
       <div style={{ height: 12 }} />
       <Grid cards={tiles} cols={width >= 900 ? tiles.length : 2} />
       <div style={{ height: 14 }} />
-      {filtersRow}
+      <div className="toolbar">{filtersRow}</div>
       {loading ? (
         <div className="progress" style={{ marginTop: 8, height: 2 }}>
           <div style={{ width: "40%" }} />

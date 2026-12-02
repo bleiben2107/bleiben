@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/page_layout.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/theme/app_fonts.dart';
@@ -50,8 +51,7 @@ class _SupportScreenState extends State<SupportScreen> {
     return ListView(
       padding: EdgeInsets.symmetric(horizontal: wide ? 32 : 12, vertical: 20),
       children: [
-        Text('Help centre', style: AppFonts.sans(fontSize: 24, fontWeight: FontWeight.w600)),
-        const SizedBox(height: 10),
+        PageHeader(child: Text('Help centre', style: AppFonts.sans(fontSize: 30, fontWeight: FontWeight.w600))),
         ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 520),
           child: TextField(

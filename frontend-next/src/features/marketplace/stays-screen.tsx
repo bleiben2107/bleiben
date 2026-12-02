@@ -203,7 +203,7 @@ export function StaysScreen({ initialQuery }: { initialQuery: URLSearchParams })
       <Icon name="search" color="#fff" />
     </button>
   );
-  const deco: React.CSSProperties = { background: "#fff", borderRadius: narrow ? 18 : 40, border: "1px solid var(--border)", boxShadow: "0 6px 18px rgba(0,0,0,.08)" };
+  const deco: React.CSSProperties = { background: "#fff", borderRadius: narrow ? 18 : 40, border: "1px solid var(--line)", boxShadow: "var(--elev-2)" };
   const vdiv = <span style={{ width: 1, height: 36, background: "var(--border)", flexShrink: 0 }} />;
   const searchBar = narrow ? (
     <div className="col" style={{ ...deco, padding: 8 }}>
@@ -453,8 +453,8 @@ function StayCard({ stay: s, dated, onOpen }: { stay: Json; dated: boolean; onOp
     </button>
   );
   return (
-    <div id={`stay-${s.slug}`} className="stay-card" onClick={onOpen} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} style={{ cursor: "pointer", borderRadius: 16 }}>
-      <div style={{ position: "relative", aspectRatio: "1.12", borderRadius: 16, overflow: "hidden", background: "var(--sage)" }} className="center">
+    <div id={`stay-${s.slug}`} className="stay-card" onClick={onOpen} onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)} style={{ cursor: "pointer", borderRadius: 18, background: "#fff", border: "1px solid var(--line)", boxShadow: "var(--elev-1)", padding: 8 }}>
+      <div style={{ position: "relative", aspectRatio: "1.12", borderRadius: 12, overflow: "hidden", background: "var(--sage)" }} className="center">
         {photos.length === 0 ? (
           <Icon name="home_work" size={40} color="var(--forest)" />
         ) : (

@@ -245,9 +245,9 @@ export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; 
 
   return (
     <div className="col" style={{ height: "100%", padding: `18px ${wide ? 32 : 12}px 0` }}>
-      <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+      <div className="row page-head" style={{ gap: 12, flexWrap: "wrap", marginBottom: 6 }}>
         <div className="grow" style={{ minWidth: 240 }}>
-          <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.035em", fontSize: 24, fontWeight: 600 }}>Channel Manager</div>
+          <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 30, fontWeight: 600 }}>Channel Manager</div>
           <div className="muted">{`Sync Airbnb, Booking.com and other calendars with iCal links. iCal isn't instant — calendars refresh every ${d.sync_every_minutes} minutes.`}</div>
         </div>
         {canWrite ? (

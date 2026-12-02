@@ -130,6 +130,26 @@ export function HomeScreen() {
 
   const showOffer = offerIsLive() && !offerDismissed;
 
+  // Sections below the hero fade and rise in as they scroll into view.
+  useEffect(() => {
+    const root = scroller.current;
+    if (!root) return;
+    const targets = Array.from(root.querySelectorAll<HTMLElement>(":scope > section:not(.hero-v3)"));
+    if (typeof IntersectionObserver === "undefined") return;
+    targets.forEach((el) => el.classList.add("reveal"));
+    const io = new IntersectionObserver(
+      (entries) => entries.forEach((en) => {
+        if (en.isIntersecting) {
+          en.target.classList.add("in");
+          io.unobserve(en.target);
+        }
+      }),
+      { threshold: 0.08 },
+    );
+    targets.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
   return (
     <div className="col" style={{ height: "100vh", background: "var(--paper)" }}>
       {showOffer ? <OfferBar onClaim={() => scrollTo("pricing")} onDismiss={() => setOfferDismissed(true)} /> : null}
@@ -257,7 +277,7 @@ function HomeNavBar({ onLink, onLogin, onSignUp, onAccount, onMenu, onLogo, init
     onLink(l);
   };
   return (
-    <div style={{ height: 72, padding: `0 ${gutter}px`, background: "rgba(248,247,242,.97)", borderBottom: "1px solid var(--line)", flexShrink: 0, position: "relative", zIndex: 100 }}>
+    <div style={{ height: 72, padding: `0 ${gutter}px`, background: "rgba(255,255,255,.88)", backdropFilter: "saturate(1.4) blur(8px)", borderBottom: "1px solid var(--line)", flexShrink: 0, position: "relative", zIndex: 100 }}>
       <div className="row" style={{ maxWidth: HOME_MAX, margin: "0 auto", height: "100%" }}>
         <button onClick={onLogo} style={{ background: "none", border: "none", padding: "6px 0", cursor: "pointer" }}>
           <BleibenWordmark />

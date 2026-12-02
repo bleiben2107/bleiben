@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../../core/widgets/page_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -293,10 +294,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     return ListView(
       padding: EdgeInsets.symmetric(horizontal: wide ? 32 : 12, vertical: 20),
       children: [
-        Row(children: [
+        PageHeader(child: Row(children: [
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Expenses', style: AppFonts.sans(fontSize: 24, fontWeight: FontWeight.w600)),
+              Text('Expenses', style: AppFonts.sans(fontSize: 30, fontWeight: FontWeight.w600)),
               if (d != null)
                 Text('${d['total']} entr${d['total'] == 1 ? 'y' : 'ies'} · ${money(d['sum'] as num)}',
                     key: const Key('expenses-total'), style: AppFonts.sans(color: AppTheme.muted)),
@@ -310,9 +311,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               child: ElevatedButton.icon(
                   key: const Key('add-expense'), onPressed: () => _edit(), icon: const Icon(Icons.add), label: const Text('Add expense')),
             ),
-        ]),
-        const SizedBox(height: 14),
-        Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        ])),
+        Toolbar(child: Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
           SizedBox(
             width: wide ? 340 : double.infinity,
             child: TextField(
@@ -350,7 +350,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             label: Text(_moreCount == 0 ? 'More filters' : 'More filters, $_moreCount applied'),
           ),
           if (_anyFilter) TextButton(onPressed: _reset, child: const Text('Clear all')),
-        ]),
+        ])),
         if (_more) ...[
           const SizedBox(height: 10),
           Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [

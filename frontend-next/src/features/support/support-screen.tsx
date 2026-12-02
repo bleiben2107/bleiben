@@ -60,8 +60,7 @@ export function SupportScreen() {
   const match = (x: [string, string]) => `${x[0]} ${x[1]}`.toLowerCase().includes(ql);
   return (
     <div style={{ padding: `20px ${wide ? 32 : 12}px` }}>
-      <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.035em", fontSize: 24, fontWeight: 600 }}>Help centre</div>
-      <div style={{ height: 10 }} />
+      <div className="page-head" style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 30, fontWeight: 600 }}>Help centre</div>
       <TextField id="help-search" value={q} onChange={setQ} placeholder="Search help" prefix={<Icon name="search" />} dense style={{ maxWidth: 520 }} />
       <div style={{ height: 16 }} />
       {guides

@@ -470,7 +470,7 @@ export function PublicBookingScreen({ slug, initialRange, initialGuests }: { slu
     const selected = roomId === id;
     const available = q?.available === true;
     return (
-      <div key={id} className="row" style={{ marginBottom: 10, padding: 14, background: "#fff", border: `${selected ? 2 : 1}px solid ${selected ? "var(--forest)" : "var(--border)"}`, borderRadius: "var(--r-card)", gap: 8 }}>
+      <div key={id} className="row" style={{ marginBottom: 10, padding: 14, background: "#fff", border: `${selected ? 2 : 1}px solid ${selected ? "var(--forest)" : "var(--line)"}`, borderRadius: "var(--r-card)", boxShadow: "var(--elev-1)", gap: 8 }}>
         <div className="grow">
           <div style={{ fontSize: 16, fontWeight: 700 }}>{r.name}</div>
           <div style={{ color: "var(--muted)", fontSize: 13.5 }}>{`Up to ${r.max_guests} guests · from ${money(Number(r.price_from))} / night`}</div>
@@ -647,7 +647,7 @@ export function PublicBookingScreen({ slug, initialRange, initialGuests }: { slu
   const panel = (s: Json) => {
     const mode = s.booking_mode as string;
     const card = (child: ReactNode) => (
-      <div id="booking-card" style={{ padding: 22, background: "#fff", border: "1px solid var(--border)", borderRadius: 16, boxShadow: "0 8px 24px rgba(0,0,0,.1)" }}>
+      <div id="booking-card" style={{ padding: 24, background: "#fff", border: "1px solid var(--line)", borderRadius: 20, boxShadow: "var(--elev-2)" }}>
         {child}
       </div>
     );

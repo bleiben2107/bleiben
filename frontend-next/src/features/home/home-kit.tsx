@@ -20,18 +20,18 @@ export function useHomeLayout() {
 export function SectionShell({ children, background = "#fff", gradient, vertical = 96, id }: { children: ReactNode; background?: string; gradient?: string; vertical?: number; id?: string }) {
   const { medium, gutter } = useHomeLayout();
   return (
-    <section id={id} style={{ width: "100%", background: gradient ?? background, padding: `${medium ? vertical : vertical * 0.6}px ${gutter}px` }}>
+    <section id={id} className={background === "var(--mist)" && !gradient ? "band-alt" : undefined} style={{ width: "100%", background: background === "var(--mist)" && !gradient ? undefined : (gradient ?? background), padding: `${medium ? vertical : vertical * 0.6}px ${gutter}px` }}>
       <div style={{ maxWidth: HOME_MAX, margin: "0 auto" }}>{children}</div>
     </section>
   );
 }
 
-/** Small uppercase label shown above section headlines. */
+/** Small uppercase label shown above section headlines: a short terra rule, then the label. */
 export function Eyebrow({ text, color = "var(--clay)" }: { text: string; color?: string }) {
   return (
-    <span className="row" style={{ gap: 10 }}>
-      <span style={{ fontSize: 18, color, lineHeight: 1 }}>✳</span>
-      <span style={{ fontSize: 12, fontWeight: 500, letterSpacing: 1.4, color: color === "var(--clay)" ? "var(--ink)" : color }}>{text.toUpperCase()}</span>
+    <span className="row" style={{ gap: 12 }}>
+      <span style={{ width: 28, height: 2, borderRadius: 2, background: color, flexShrink: 0 }} />
+      <span style={{ fontSize: 12, fontWeight: 600, letterSpacing: 1.6, color: color === "var(--clay)" ? "var(--ink)" : color }}>{text.toUpperCase()}</span>
     </span>
   );
 }
@@ -51,32 +51,67 @@ export function AccentHeadline({ lead, accent, trail = "", size = 44, align = "l
   );
 }
 
-/** Eyebrow + headline + supporting paragraph. */
+/**
+ * Eyebrow + headline + supporting paragraph. Wide screens get an editorial
+ * split: headline on the left, paragraph on the right, a hairline underneath.
+ */
 export function SectionIntro({ eyebrow, lead, accent, trail, subtitle, centered = true, dark = false }: { eyebrow: string; lead: string; accent: string; trail?: string; subtitle?: string; centered?: boolean; dark?: boolean }) {
-  return (
-    <div className="col" style={{ maxWidth: 760, alignItems: centered ? "center" : "flex-start", margin: centered ? "0 auto" : undefined }}>
+  const { wide } = useHomeLayout();
+  const sub = subtitle ? <p style={{ fontSize: 16.5, lineHeight: 1.75, color: dark ? "rgba(255,255,255,.7)" : "var(--muted)", margin: 0 }}>{subtitle}</p> : null;
+  const head = (
+    <div className="col" style={{ alignItems: "flex-start" }}>
       <Eyebrow text={eyebrow} />
       <div style={{ height: 16 }} />
-      <AccentHeadline lead={lead} accent={accent} trail={trail} align={centered ? "center" : "left"} dark={dark} />
-      {subtitle ? <p style={{ marginTop: 16, fontSize: 16.5, lineHeight: 1.75, color: dark ? "rgba(255,255,255,.7)" : "var(--muted)", textAlign: centered ? "center" : "left" }}>{subtitle}</p> : null}
+      <AccentHeadline lead={lead} accent={accent} trail={trail} align="left" dark={dark} />
+    </div>
+  );
+  if (centered && wide)
+    return (
+      <div className="row" style={{ gap: 56, alignItems: "flex-end", paddingBottom: 28, borderBottom: `1px solid ${dark ? "rgba(255,255,255,.12)" : "var(--line)"}` }}>
+        <div style={{ flex: 6, minWidth: 0 }}>{head}</div>
+        <div style={{ flex: 4, minWidth: 0 }}>{sub}</div>
+      </div>
+    );
+  return (
+    <div className="col" style={{ maxWidth: 760, alignItems: "flex-start", gap: 16 }}>
+      {head}
+      {sub}
     </div>
   );
 }
 
-/** Rounded call-to-action button used across the page. */
+/**
+ * Call-to-action button used across the page (same family as the hero buttons):
+ * filled = forest with a terra icon badge; outline = white with a hairline.
+ * A light [background] marks a button placed on a dark band.
+ */
 export function PillButton({ label, onPressed, filled = true, icon, dense = false, background = "var(--forest)", foreground = "#fff", style, block }: { label: string; onPressed: () => void; filled?: boolean; icon?: string; dense?: boolean; background?: string; foreground?: string; style?: CSSProperties; block?: boolean }) {
-  const s: CSSProperties = filled ? { background, color: foreground } : { background: "transparent", color: background, borderColor: `color-mix(in srgb, ${background} 35%, transparent)` };
+  const onDark = /^#f/i.test(background);
+  const variant = filled ? (onDark ? "cta-light" : "cta-primary") : onDark ? "cta-ghost" : "cta-secondary";
+  const badge = filled && icon && !dense;
   return (
-    <button type="button" className={`pill-btn${dense ? " dense" : ""}`} onClick={onPressed} style={{ ...s, width: block ? "100%" : undefined, ...style }}>
+    <button
+      type="button"
+      className={`cta ${variant}${dense ? " cta-dense" : ""}${badge ? "" : " cta-plain"}`}
+      onClick={onPressed}
+      style={{ width: block ? "100%" : undefined, justifyContent: block ? "center" : undefined, ...(foreground !== "#fff" && filled && !onDark ? { color: foreground } : {}), ...(filled && !onDark && background !== "var(--forest)" ? { background, borderColor: background } : {}), ...style }}
+    >
+      {!filled && icon ? <Icon name={icon} size={18} /> : null}
       <span className="ellipsis">{label}</span>
-      {icon ? <Icon name={icon} size={dense ? 16 : 18} /> : null}
+      {badge ? (
+        <span className="cta-ico">
+          <Icon name={icon} size={18} />
+        </span>
+      ) : filled && icon ? (
+        <Icon name={icon} size={16} />
+      ) : null}
     </button>
   );
 }
 
 /** White card with a hairline border and soft shadow. */
 export function SurfaceCard({ children, padding = 24, color = "#fff", radius = 14, borderColor = "var(--line)", elevated = true, style }: { children: ReactNode; padding?: number | string; color?: string; radius?: number; borderColor?: string; elevated?: boolean; style?: CSSProperties }) {
-  return <div style={{ padding, background: color, borderRadius: radius, border: `1px solid ${borderColor}`, boxShadow: elevated ? "0 24px 38px rgba(32,60,49,.08)" : undefined, ...style }}>{children}</div>;
+  return <div style={{ padding, background: color, borderRadius: radius, border: `1px solid ${borderColor}`, boxShadow: elevated ? "var(--elev-2)" : "var(--elev-1)", ...style }}>{children}</div>;
 }
 
 /** Icon + text row used for feature bullets. */

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/page_layout.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/util/input_rules.dart';
@@ -199,7 +200,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
         child: Padding(
           padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 18, wide ? 32 : 12, 12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _toolbar(wide),
+            Toolbar(child: _toolbar(wide)),
             const SizedBox(height: 10),
             _legend(),
             const SizedBox(height: 10),

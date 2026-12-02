@@ -81,7 +81,8 @@ export function PropertiesScreen({ membership, onCreate, onEditListing, onOpenSe
 
   return (
     <div style={{ padding: `22px ${wide ? 32 : 14}px` }}>
-      <div id="properties-view" className="segmented">
+      <div className="page-head">
+        <div id="properties-view" className="segmented">
         <button className={view === "listings" ? "on" : ""} onClick={() => setView("listings")} style={{ padding: "9px 18px" }}>
           <Icon name="holiday_village" size={18} style={{ verticalAlign: -4, marginRight: 6 }} />
           Listings
@@ -90,13 +91,13 @@ export function PropertiesScreen({ membership, onCreate, onEditListing, onOpenSe
           <Icon name="account_tree" size={18} style={{ verticalAlign: -4, marginRight: 6 }} />
           Clusters
         </button>
+        </div>
       </div>
-      <div style={{ height: 16 }} />
       {view === "clusters" ? (
         <ClustersView c={c} canWrite={canWrite} onOpenProperty={setOpenId} />
       ) : (
         <>
-          <div className="wrap" style={{ gap: 12 }}>
+          <div className="wrap toolbar" style={{ gap: 12 }}>
             <TextField
               id="property-search"
               value={search}

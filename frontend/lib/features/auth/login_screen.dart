@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../core/widgets/page_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:bleiben/core/theme/app_fonts.dart';
 import 'package:flutter/services.dart';
@@ -140,6 +141,7 @@ class _LoginScreenState extends State<LoginScreen> {
     return AnimatedBuilder(
       animation: auth,
       builder: (context, _) => Scaffold(
+        backgroundColor: AppTheme.canvas,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
           leading: _sent != null
@@ -150,7 +152,7 @@ class _LoginScreenState extends State<LoginScreen> {
           child: Center(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(28, 8, 28, 40),
-              child: ConstrainedBox(
+              child: SurfacePanel(padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 36), child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
                 child: Form(
                   key: _formKey,
@@ -220,7 +222,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ],
                   ),
                 ),
-              ),
+              )),
             ),
           ),
         ),

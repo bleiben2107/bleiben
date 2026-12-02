@@ -94,8 +94,8 @@ export function AccountSettingsScreen() {
     </div>
   );
   return (
-    <div className="col" style={{ minHeight: "100vh", background: "var(--paper)" }}>
-      <div className="row" style={{ height: 72, padding: `0 ${topWide ? 48 : 16}px`, borderBottom: "1px solid var(--line)", flexShrink: 0 }}>
+    <div className="col" style={{ minHeight: "100vh", background: "var(--canvas)" }}>
+      <div className="row" style={{ height: 72, background: "#fff", padding: `0 ${topWide ? 48 : 16}px`, borderBottom: "1px solid var(--line)", flexShrink: 0 }}>
         <button onClick={() => router.back()} style={{ background: "none", border: "none", padding: "6px 0", cursor: "pointer" }}>
           <BleibenWordmark />
         </button>
@@ -107,14 +107,14 @@ export function AccountSettingsScreen() {
       <div style={{ padding: `${wide ? 40 : 20}px ${wide ? 32 : 16}px` }}>
         <div style={{ maxWidth: 1140, margin: "0 auto" }}>
           {wide ? (
-            <div className="row" style={{ alignItems: "flex-start", gap: 60 }}>
-              <div style={{ width: 304, flexShrink: 0 }}>{sidebar}</div>
-              <div className="grow">{content}</div>
+            <div className="row" style={{ alignItems: "flex-start", gap: 28 }}>
+              <div className="pane" style={{ width: 304, flexShrink: 0 }}>{sidebar}</div>
+              <div className="grow pane">{content}</div>
             </div>
           ) : (
             <div className="col" style={{ gap: 20 }}>
-              {sidebar}
-              {content}
+              <div className="pane">{sidebar}</div>
+              <div className="pane">{content}</div>
             </div>
           )}
         </div>

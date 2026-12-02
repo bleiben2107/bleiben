@@ -420,9 +420,9 @@ export function ExpensesScreen({ api, membership, openAddOnStart = false, onAddC
 
   return (
     <div style={{ padding: `20px ${wide ? 32 : 12}px` }}>
-      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+      <div className="row page-head" style={{ gap: 8, flexWrap: "wrap" }}>
         <div className="grow">
-          <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.035em", fontSize: 24, fontWeight: 600 }}>Expenses</div>
+          <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 30, fontWeight: 600 }}>Expenses</div>
           {d ? (
             <div id="expenses-total" className="muted">
               {`${d.total} entr${d.total === 1 ? "y" : "ies"} · ${money(Number(d.sum))}`}
@@ -439,8 +439,7 @@ export function ExpensesScreen({ api, membership, openAddOnStart = false, onAddC
           </Button>
         ) : null}
       </div>
-      <div style={{ height: 14 }} />
-      <div className="wrap" style={{ gap: 10 }}>
+      <div className="wrap toolbar" style={{ gap: 10 }}>
         <TextField id="expense-search" value={search} onChange={setSearch} onSubmit={() => load()} placeholder="Search expenses by type, amount or payment method" prefix={<Icon name="search" />} dense style={{ width: wide ? 340 : "100%" }} />
         {drop("Property", property, [["", "All properties"], ...props.map((p): [string, string] => [String(p.id), p.title])], setProperty)}
         {drop("Category", category, [["all", "All categories"], ...categories.map((c): [string, string] => [c, c])], setCategory)}

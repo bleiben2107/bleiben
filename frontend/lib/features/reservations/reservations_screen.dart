@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/widgets/page_layout.dart';
 import '../../core/util/date_range.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/theme/app_theme.dart';
@@ -133,8 +134,8 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
     return ListView(
       padding: EdgeInsets.symmetric(horizontal: wide ? 32 : 12, vertical: 20),
       children: [
-        Row(children: [
-          Expanded(child: Text('Reservations', style: AppFonts.sans(fontSize: 24, fontWeight: FontWeight.w600))),
+        PageHeader(child: Row(children: [
+          Expanded(child: Text('Reservations', style: AppFonts.sans(fontSize: 30, fontWeight: FontWeight.w600))),
           SegmentedButton<String>(
             key: const Key('reservations-view'),
             segments: const [ButtonSegment(value: 'bookings', label: Text('Bookings')), ButtonSegment(value: 'guests', label: Text('Guests'))],
@@ -153,8 +154,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
                 label: const Text('Create booking'),
               ),
             ),
-        ]),
-        const SizedBox(height: 14),
+        ])),
         if (_view == 'guests') GuestsView(api: widget.api, membership: widget.membership) else ...[
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -175,7 +175,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
           ]),
         ),
         const SizedBox(height: 12),
-        Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Toolbar(child: Wrap(spacing: 10, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.center, children: [
           SizedBox(
             width: wide ? 320 : double.infinity,
             child: TextField(
@@ -231,7 +231,7 @@ class _ReservationsScreenState extends State<ReservationsScreen> {
               },
               child: const Text('Clear filters'),
             ),
-        ]),
+        ])),
         const SizedBox(height: 14),
         if (_loading) const LinearProgressIndicator(minHeight: 2),
         if (_error != null)

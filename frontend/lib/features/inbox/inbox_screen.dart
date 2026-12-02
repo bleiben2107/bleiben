@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import '../../core/widgets/page_layout.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -128,10 +129,10 @@ class _InboxScreenState extends State<InboxScreen> {
     final items = ((_list?['items'] as List?) ?? const []).cast<Map>();
     final channels = ((_list?['channels'] as Map?) ?? const {}).cast<String, String>();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Row(children: [
-        Expanded(child: Text('Messages', style: AppFonts.sans(fontSize: 24, fontWeight: FontWeight.w600))),
+      PageHeader(bottomGap: 0, child: Row(children: [
+        Expanded(child: Text('Messages', style: AppFonts.sans(fontSize: 30, fontWeight: FontWeight.w600))),
         ActionChip(key: const Key('reply-times'), avatar: const Icon(Icons.timer_outlined, size: 16), label: const Text('Reply times'), onPressed: _showReplyTimes),
-      ]),
+      ])),
       const SizedBox(height: 10),
       SegmentedButton<String>(
         segments: const [

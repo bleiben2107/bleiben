@@ -203,7 +203,7 @@ class _HomeNavBarState extends State<HomeNavBar> {
   Widget build(BuildContext context) {
     final wide = HomeLayout.isWide(context);
     return Material(
-      color: AppTheme.paper.withValues(alpha: 0.97),
+      color: Colors.white.withValues(alpha: 0.92),
       child: Container(
         height: 72,
         padding: EdgeInsets.symmetric(horizontal: HomeLayout.gutter(context)),

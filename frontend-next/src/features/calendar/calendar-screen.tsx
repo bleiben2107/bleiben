@@ -454,7 +454,7 @@ export function CalendarScreen({ api, membership }: { api: BookingsApi; membersh
     };
 
     return (
-      <div style={{ position: "relative", height: "100%", background: "#fff", border, borderRadius: "var(--r-card)", overflow: "hidden" }}>
+      <div style={{ position: "relative", height: "100%", background: "#fff", border, borderRadius: "var(--r-card)", overflow: "hidden", boxShadow: "var(--elev-1)" }}>
         {progress}
         <div style={{ height: "100%", overflowY: "auto" }}>
           <div className="row" style={{ alignItems: "flex-start" }}>
@@ -512,7 +512,7 @@ export function CalendarScreen({ api, membership }: { api: BookingsApi; membersh
 
   return (
     <div className="col" style={{ height: "100%", padding: `18px ${wide ? 32 : 12}px 12px` }}>
-      {toolbar}
+      <div className="toolbar">{toolbar}</div>
       <div style={{ height: 10 }} />
       {legend}
       <div style={{ height: 10 }} />
