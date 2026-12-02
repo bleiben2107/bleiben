@@ -5,6 +5,8 @@ import { config } from "../config.js";
 import { can } from "../roles.js";
 import { savePhoto } from "../uploads.js";
 import { assertWithinLimits } from "../billing/subscription.js";
+import { syncPropertyToChannex } from "../channex/service.js";
+import { addDays, todayStr } from "../bookings/core.js";
 
 const nowIso = () => new Date().toISOString();
 
@@ -315,8 +317,32 @@ function publicRoom(r, property) {
   };
 }
 
-export function propertiesRouter(db) {
+export function propertiesRouter(db, services = {}) {
   const router = Router();
+
+  /** Keeps already-linked Channex properties/rooms in sync on local edits without blocking saves. */
+  async function syncLinked(property, { enqueueRooms = false, ariKind = "both" } = {}) {
+    if (!property?.channex_property_id || !services.channex?.configured || property.org_id == null) return;
+    try {
+      await syncPropertyToChannex(db, services.channex, property.org_id, property.id);
+      if (enqueueRooms && services.channexOutbox) {
+        const from = todayStr();
+        const to = addDays(from, 365);
+        for (const r of await activeRooms(property.id)) {
+          await services.channexOutbox.enqueueAri({
+            orgId: property.org_id,
+            propertyId: property.id,
+            roomId: r.id,
+            from,
+            to,
+            kind: ariKind,
+          });
+        }
+      }
+    } catch (err) {
+      console.error(`[channex-sync] property ${property.id}:`, err.message);
+    }
+  }
 
   const handle = (fn) => async (req, res, next) => {
     try {
@@ -499,6 +525,7 @@ export function propertiesRouter(db) {
     updates.updated_at = nowIso();
     const updated = await db.updateDoc("properties", { id: property.id }, updates);
     await log(property, req, "updated", { current_step: updated.current_step, fields: Object.keys(updates).filter((k) => k !== "updated_at") });
+    await syncLinked(updated, { enqueueRooms: updates.basePrice !== undefined, ariKind: "restrictions" });
     return res.json(publicProperty(updated));
   });
   router.put("/:id", update);
@@ -570,6 +597,7 @@ export function propertiesRouter(db) {
         { status: "activated", slug, current_step: "publish_property", published_at: property.published_at ?? now, updated_at: now },
       );
       await log(property, req, "published", { slug });
+      await syncLinked(activated, { enqueueRooms: true, ariKind: "both" });
       return res.json({ ok: true, property: publicProperty(activated, { rooms: rooms.map((r) => publicRoom(r, activated)) }) });
     }),
   );
@@ -685,6 +713,7 @@ export function propertiesRouter(db) {
         updated_at: now,
       });
       await log(property, req, "room_added", { fields: [room.name] });
+      await syncLinked(property, { enqueueRooms: true, ariKind: "both" });
       return res.status(201).json(publicRoom(room, property));
     }),
   );
@@ -713,6 +742,12 @@ export function propertiesRouter(db) {
       }
       const updated = await db.updateDoc("rooms", { id: room.id }, { ...input, updated_at: nowIso() });
       await log(property, req, "room_updated", { fields: [updated.name] });
+      if (property.channex_property_id && (input.unitCount !== undefined || input.basePrice !== undefined || input.name !== undefined || input.maxAdults !== undefined || input.maxChildren !== undefined)) {
+        await syncLinked(property, {
+          enqueueRooms: input.unitCount !== undefined || input.basePrice !== undefined,
+          ariKind: input.unitCount !== undefined && input.basePrice !== undefined ? "both" : input.unitCount !== undefined ? "availability" : "restrictions",
+        });
+      }
       return res.json(publicRoom(updated, property));
     }),
   );

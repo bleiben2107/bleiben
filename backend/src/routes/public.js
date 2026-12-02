@@ -341,12 +341,28 @@ export function publicRouter(db, services = {}) {
         });
         return res.status(201).json({ booking: guestView(booking, p, room), token, payment: null, pay_direct: payDirect });
       }
+      await services.channexOutbox?.enqueueAri({
+        orgId: p.org_id,
+        propertyId: p.id,
+        roomId: room.id,
+        from: booking.check_in,
+        to: booking.check_out,
+        kind: "availability",
+      });
       let order;
       try {
         order = await createOrder(gw, { amount: booking.amount_due_now, receipt: booking.code, notes: { booking: booking.code } }, fetchImpl);
       } catch (err) {
         // Release the hold so the dates aren't stuck.
         await db.updateDoc("bookings", { id: booking.id }, { status: "expired", events: [...booking.events, guestEvent("expired", "Payment couldn't start")] });
+        await services.channexOutbox?.enqueueAri({
+          orgId: p.org_id,
+          propertyId: p.id,
+          roomId: room.id,
+          from: booking.check_in,
+          to: booking.check_out,
+          kind: "availability",
+        });
         throw new InputError(`Online payment isn't available right now (${err.message}). Please try again or contact the host.`, 502);
       }
       const attempt = await db.insertDoc("payment_attempts", {

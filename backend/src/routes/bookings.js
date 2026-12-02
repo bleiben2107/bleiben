@@ -123,7 +123,7 @@ function validatePayment(body, { required = false } = {}) {
 const event = (req, action, detail = "") => ({ at: nowIso(), by: req.user.name || req.user.email || `user ${req.user.id}`, action, detail });
 
 /** Marks expired holds; safe to call often (also runs on a timer in index.js). */
-export async function expireHolds(db) {
+export async function expireHolds(db, channexOutbox = null) {
   const now = Date.now();
   let n = 0;
   for (const b of await db.findDocs("bookings", { status: "held" })) {
@@ -132,6 +132,14 @@ export async function expireHolds(db) {
         status: "expired",
         updated_at: nowIso(),
         events: [...(b.events ?? []), { at: nowIso(), by: "system", action: "expired", detail: "Hold released" }],
+      });
+      await channexOutbox?.enqueueAri({
+        orgId: b.org_id,
+        propertyId: b.property_id,
+        roomId: b.room_id,
+        from: b.check_in,
+        to: b.check_out,
+        kind: "availability",
       });
       n += 1;
     }
@@ -156,6 +164,15 @@ const TABS = {
 
 export function bookingsRouter(db, services = {}) {
   const router = Router();
+  const enqueueBookingAri = (b, extra = {}) =>
+    services.channexOutbox?.enqueueAri({
+      orgId: b.org_id,
+      propertyId: extra.propertyId ?? b.property_id,
+      roomId: extra.roomId ?? b.room_id,
+      from: extra.from ?? b.check_in,
+      to: extra.to ?? b.check_out,
+      kind: "availability",
+    });
 
   async function orgBookings(orgId) {
     return db.findDocs("bookings", { org_id: orgId });
@@ -282,6 +299,7 @@ export function bookingsRouter(db, services = {}) {
           events: [event(req, isInquiry ? "inquiry" : isHold ? "held" : "created", `${SOURCES[source]} · ${status.replace("_", " ")}`)],
         });
       });
+      if (occupies(created)) await enqueueBookingAri(created);
       await notify(db, services, {
         orgId: created.org_id,
         kind: created.status === "confirmed" ? "booking_confirmed" : "booking_created",
@@ -427,6 +445,10 @@ export function bookingsRouter(db, services = {}) {
         set.events = [...(b.events ?? []), event(req, "edited", changes.join(", ") || "no changes")];
         return db.updateDoc("bookings", { id: b.id }, set);
       });
+      if (movesStay && occupies(updated)) {
+        await enqueueBookingAri(b);
+        await enqueueBookingAri(updated);
+      }
       return res.json(await publicBooking(db, updated));
     }),
   );
@@ -450,6 +472,7 @@ export function bookingsRouter(db, services = {}) {
         events: [...(b.events ?? []), event(req, to, detail)],
       });
     });
+    if (occupies(b) !== occupies(updated)) await enqueueBookingAri(updated);
     if (to === "confirmed") await notify(db, services, { orgId: b.org_id, kind: "booking_confirmed", booking: updated, guest: req.body?.notify_guest !== false });
     if (to === "cancelled") await notify(db, services, { orgId: b.org_id, kind: "booking_cancelled", booking: updated, guest: req.body?.notify_guest !== false && !b.imported });
     return res.json(await publicBooking(db, updated));
