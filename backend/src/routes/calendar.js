@@ -73,8 +73,9 @@ const bookingBar = (b) => ({
  * Unified calendar (MVP §2 / homyhuts Calendar): properties → rooms →
  * per-night price, availability, blocks, plus booking bars.
  */
-export function calendarRouter(db) {
+export function calendarRouter(db, services = {}) {
   const router = Router();
+  const enqueueAri = (payload) => services.channexOutbox?.enqueueAri(payload);
 
   router.get(
     "/",
@@ -157,6 +158,11 @@ export function calendarRouter(db) {
           }
         }
       });
+      const from = dates[0];
+      const to = addDays(dates.at(-1), 1);
+      for (const { room } of targets) {
+        await enqueueAri({ orgId: req.scope.org_id, propertyId: room.property_id, roomId: room.id, from, to, kind: "availability" });
+      }
       return res.status(201).json({ blocked: count, dates: dates.length, rooms: targets.length });
     }),
   );
@@ -166,11 +172,19 @@ export function calendarRouter(db) {
     "/unblock",
     handle(async (req, res) => {
       const targets = await resolveRooms(db, req.scope.org_id, req.body?.room_ids);
-      const dates = new Set(selectedDates(req.body));
+      const selected = selectedDates(req.body);
+      const dates = new Set(selected);
       let removed = 0;
       for (const { room } of targets) {
         for (const b of await db.findDocs("blocks", { room_id: room.id })) {
           if (dates.has(b.date)) removed += await db.deleteDocs("blocks", { id: b.id });
+        }
+      }
+      if (removed > 0) {
+        const from = selected[0];
+        const to = addDays(selected.at(-1), 1);
+        for (const { room } of targets) {
+          await enqueueAri({ orgId: req.scope.org_id, propertyId: room.property_id, roomId: room.id, from, to, kind: "availability" });
         }
       }
       return res.json({ opened: removed });
@@ -227,6 +241,13 @@ export function calendarRouter(db) {
           if (existing) await db.updateDoc("rates", { id: existing.id }, { price: next, updated_at: nowIso() });
           else await db.insertDoc("rates", { org_id: req.scope.org_id, room_id: room.id, property_id: room.property_id, date, price: next, created_at: nowIso() });
           updated += 1;
+        }
+      }
+      if (updated > 0) {
+        const from = dates[0];
+        const to = addDays(dates.at(-1), 1);
+        for (const { room } of targets) {
+          await enqueueAri({ orgId: req.scope.org_id, propertyId: room.property_id, roomId: room.id, from, to, kind: "restrictions" });
         }
       }
       return res.json({ updated });

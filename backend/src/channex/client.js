@@ -1,0 +1,189 @@
+import { config } from "../config.js";
+
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export class ChannexError extends Error {
+  /** Error returned by the Channex REST API or transport layer. */
+  constructor(message, { status = 502, code = "channex_error", details = null } = {}) {
+    super(message);
+    this.name = "ChannexError";
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+function buildUrl(baseUrl, path, query) {
+  const cleanPath = path.startsWith("/") ? path : `/${path}`;
+  const url = new URL(`${baseUrl.replace(/\/+$/, "")}${cleanPath}`);
+  if (query) {
+    for (const [key, value] of Object.entries(query)) {
+      if (value !== undefined && value !== null && value !== "") {
+        url.searchParams.set(key, String(value));
+      }
+    }
+  }
+  return url.toString();
+}
+
+function parseErrorBody(payload, status) {
+  const err = payload?.errors;
+  if (err && typeof err === "object") {
+    return {
+      code: err.code || `http_${status}`,
+      message: err.title || err.detail || `Channex API error (${status})`,
+      details: err.details ?? err,
+    };
+  }
+  return {
+    code: `http_${status}`,
+    message: `Channex API error (${status})`,
+    details: payload ?? null,
+  };
+}
+
+function retryDelayMs(res, attempt, baseDelayMs) {
+  const retryAfter = Number(res?.headers?.get?.("retry-after"));
+  if (Number.isFinite(retryAfter) && retryAfter > 0) {
+    return Math.min(30_000, retryAfter * 1000);
+  }
+  return baseDelayMs * 2 ** attempt;
+}
+
+/**
+ * Creates a Channex v1 REST client using `user-api-key` auth with
+ * bounded exponential backoff on 429 and 5xx responses.
+ */
+export function createChannexClient({
+  baseUrl = config.channex.baseUrl,
+  apiKey = config.channex.apiKey,
+  fetchImpl = fetch,
+  maxRetries = 2,
+  baseDelayMs = 300,
+} = {}) {
+  const configured = Boolean(apiKey && String(apiKey).trim());
+
+  async function request(method, path, { query, body } = {}) {
+    if (!configured) {
+      throw new ChannexError("Channex API key is not configured", {
+        status: 503,
+        code: "channex_not_configured",
+      });
+    }
+
+    const url = buildUrl(baseUrl, path, query);
+    const init = {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        "user-api-key": apiKey.trim(),
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    };
+
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      let res;
+      try {
+        res = await fetchImpl(url, init);
+      } catch (err) {
+        if (attempt < maxRetries) {
+          await sleep(baseDelayMs * 2 ** attempt);
+          continue;
+        }
+        throw new ChannexError(`Channex request failed: ${err?.message || err}`, {
+          status: 502,
+          code: "channex_network_error",
+        });
+      }
+
+      const text = await res.text();
+      let payload = null;
+      if (text) {
+        try {
+          payload = JSON.parse(text);
+        } catch {
+          payload = { raw: text };
+        }
+      }
+
+      if (res.ok) return payload;
+
+      if (RETRYABLE_STATUSES.has(res.status) && attempt < maxRetries) {
+        await sleep(retryDelayMs(res, attempt, baseDelayMs));
+        continue;
+      }
+
+      const parsed = parseErrorBody(payload, res.status);
+      throw new ChannexError(parsed.message, {
+        status: res.status,
+        code: parsed.code,
+        details: parsed.details,
+      });
+    }
+  }
+
+  return {
+    configured,
+    baseUrl: baseUrl.replace(/\/+$/, ""),
+    request,
+    whoami() {
+      return request("GET", "/whoami");
+    },
+    createGroup(group) {
+      return request("POST", "/groups", { body: { group } });
+    },
+    updateGroup(id, group) {
+      return request("PUT", `/groups/${id}`, { body: { group } });
+    },
+    createProperty(property) {
+      return request("POST", "/properties", { body: { property } });
+    },
+    updateProperty(id, property) {
+      return request("PUT", `/properties/${id}`, { body: { property } });
+    },
+    createRoomType(roomType) {
+      return request("POST", "/room_types", { body: { room_type: roomType } });
+    },
+    updateRoomType(id, roomType) {
+      return request("PUT", `/room_types/${id}`, { body: { room_type: roomType } });
+    },
+    createRatePlan(ratePlan) {
+      return request("POST", "/rate_plans", { body: { rate_plan: ratePlan } });
+    },
+    updateRatePlan(id, ratePlan) {
+      return request("PUT", `/rate_plans/${id}`, { body: { rate_plan: ratePlan } });
+    },
+    updateAvailability(values) {
+      return request("POST", "/availability", { body: { values } });
+    },
+    updateRestrictions(values) {
+      return request("POST", "/restrictions", { body: { values } });
+    },
+    getBookingRevisionsFeed(query = { "order[inserted_at]": "asc", "pagination[limit]": 100 }) {
+      return request("GET", "/booking_revisions/feed", { query });
+    },
+    getBookingRevision(id) {
+      return request("GET", `/booking_revisions/${id}`);
+    },
+    ackBookingRevision(id) {
+      return request("POST", `/booking_revisions/${id}/ack`);
+    },
+    listWebhooks(query) {
+      return request("GET", "/webhooks", { query });
+    },
+    createWebhook(webhook) {
+      return request("POST", "/webhooks", { body: { webhook } });
+    },
+    updateWebhook(id, webhook) {
+      return request("PUT", `/webhooks/${id}`, { body: { webhook } });
+    },
+    listSigningKeys() {
+      return request("GET", "/signing_keys");
+    },
+    createSigningKey(signingKey) {
+      return request("POST", "/signing_keys", { body: { signing_key: signingKey } });
+    },
+  };
+}
+
