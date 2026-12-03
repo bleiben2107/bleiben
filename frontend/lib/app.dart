@@ -29,6 +29,7 @@ class BleibenApp extends StatelessWidget {
           title: 'Bleiben',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light,
+          scrollBehavior: const _NoScrollbars(),
           // Named routes so the Host Control Center lives at /host/<section>
           // and a browser refresh lands back on it (signed in) instead of home.
           onGenerateInitialRoutes: (initial) {
@@ -102,4 +103,12 @@ class BleibenApp extends StatelessWidget {
           );
         },
       );
+}
+
+/// Scroll areas stay scrollable (wheel, trackpad, touch) but draw no scrollbar.
+class _NoScrollbars extends MaterialScrollBehavior {
+  const _NoScrollbars();
+
+  @override
+  Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) => child;
 }

@@ -16,6 +16,18 @@ export function channexRouter(db, services = {}) {
   router.post("/bookings/pull", ctrl.pullBookings);
   router.post("/webhooks/setup", ctrl.setupWebhook);
 
+  // Channel Manager tabs
+  router.get("/overview", ctrl.overview);
+  router.get("/properties", ctrl.listProperties);
+  router.get("/channels", ctrl.listChannels);
+  router.post("/channels/:channelId/activate", ctrl.setChannelActive(true));
+  router.post("/channels/:channelId/deactivate", ctrl.setChannelActive(false));
+  router.post("/connect-session", ctrl.connectSession);
+  router.get("/mapping", ctrl.mapping);
+  router.get("/sync-log", ctrl.syncLog);
+  router.post("/outbox/:jobId/retry", ctrl.retryJob);
+  router.post("/alerts/:alertId/resolve", ctrl.resolveAlert);
+
   return router;
 }
 

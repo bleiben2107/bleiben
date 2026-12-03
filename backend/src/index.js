@@ -7,7 +7,7 @@ import { billingReminders } from "./routes/billing.js";
 import { syncDueConnections } from "./routes/channels.js";
 import { createMailer, createSmsSender } from "./messaging.js";
 import { createChannexClient } from "./channex/client.js";
-import { createAriOutbox } from "./channex/service.js";
+import { createAriOutbox, pollBookingFeed } from "./channex/service.js";
 
 let db;
 if (config.mongodbUri) {
@@ -38,6 +38,21 @@ setInterval(() => {
 // Retry any pending Channex ARI outbox deltas (never triggers full syncs on a timer).
 setInterval(() => {
   channexOutbox.flushAll().catch((err) => console.error("[channex-outbox]", err.message));
+}, 60_000).unref();
+
+// Backup for lost webhooks: import any unacknowledged Channex booking every minute.
+const channexFeedServices = { mailer: createMailer(), sms: createSmsSender() };
+let pollingFeed = false;
+setInterval(async () => {
+  if (pollingFeed) return;
+  pollingFeed = true;
+  try {
+    await pollBookingFeed(db, channex, channexFeedServices, { outbox: channexOutbox });
+  } catch (err) {
+    console.error("[channex-feed]", err.message);
+  } finally {
+    pollingFeed = false;
+  }
 }, 60_000).unref();
 
 // iCal calendar sync (each connection every 30 min, backoff on errors) and

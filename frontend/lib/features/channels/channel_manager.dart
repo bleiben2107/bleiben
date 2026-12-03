@@ -1,0 +1,978 @@
+import 'package:flutter/material.dart';
+
+import '../../core/network/api_client.dart';
+import '../../core/theme/app_fonts.dart';
+import '../../core/theme/app_theme.dart';
+import '../../core/util/embed_frame.dart';
+import '../../core/widgets/page_layout.dart';
+import '../auth/auth_models.dart';
+import '../bookings/booking_dialogs.dart';
+import '../bookings/bookings_api.dart';
+import 'channels_screen.dart';
+
+const _base = '/api/channels/channex';
+
+enum CmTab { overview, channels, mapping, rooms, inventory, rules, content, bookings, messages, reviews, sync, ical }
+
+class _TabDef {
+  const _TabDef(this.tab, this.label, this.icon, {this.soon = false});
+  final CmTab tab;
+  final String label;
+  final IconData icon;
+  final bool soon;
+}
+
+/// Every section of the channel manager, in one module (docs/channex/architecture.md §4).
+const _groups = <(String, List<_TabDef>)>[
+  ('Channels', [
+    _TabDef(CmTab.overview, 'Overview', Icons.space_dashboard_outlined),
+    _TabDef(CmTab.channels, 'Channels', Icons.hub_outlined),
+    _TabDef(CmTab.mapping, 'Mapping', Icons.account_tree_outlined),
+  ]),
+  ('Distribution', [
+    _TabDef(CmTab.rooms, 'Rooms & rates', Icons.bed_outlined, soon: true),
+    _TabDef(CmTab.inventory, 'Inventory', Icons.calendar_view_month_outlined),
+    _TabDef(CmTab.rules, 'Rules', Icons.tune, soon: true),
+    _TabDef(CmTab.content, 'Content', Icons.photo_library_outlined, soon: true),
+  ]),
+  ('Guests', [
+    _TabDef(CmTab.bookings, 'Bookings', Icons.luggage_outlined, soon: true),
+    _TabDef(CmTab.messages, 'Messages', Icons.forum_outlined),
+    _TabDef(CmTab.reviews, 'Reviews', Icons.reviews_outlined, soon: true),
+  ]),
+  ('Health', [
+    _TabDef(CmTab.sync, 'Sync log', Icons.sync_alt),
+    _TabDef(CmTab.ical, 'iCal links', Icons.link),
+  ]),
+];
+final _allTabs = [for (final g in _groups) ...g.$2];
+
+String _ago(String? iso) {
+  if (iso == null || iso.isEmpty) return 'never';
+  final t = DateTime.tryParse(iso)?.toLocal();
+  if (t == null) return '';
+  final d = DateTime.now().difference(t);
+  if (d.inMinutes < 1) return 'just now';
+  if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+  if (d.inHours < 24) return '${d.inHours} h ago';
+  return prettyDate(ymd(t));
+}
+
+enum _Tone { ok, warn, bad, idle }
+
+Widget _pill(_Tone tone, String text) {
+  final (bg, fg) = switch (tone) {
+    _Tone.ok => (AppTheme.successSoft, AppTheme.success),
+    _Tone.warn => (AppTheme.warningSoft, AppTheme.warningInk),
+    _Tone.bad => (AppTheme.dangerSoft, AppTheme.danger),
+    _Tone.idle => (const Color(0xFFEDF0E5), AppTheme.muted),
+  };
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
+    child: Text(text, style: AppFonts.sans(fontSize: 12, fontWeight: FontWeight.w600, color: fg)),
+  );
+}
+
+Widget _banner(String text, {IconData icon = Icons.info_outline, String? title}) => Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: AppTheme.warningSoft, borderRadius: BorderRadius.circular(12)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: AppTheme.warningInk, size: 20),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (title != null) Text(title, style: AppFonts.sans(fontWeight: FontWeight.w600)),
+            Text(text, style: AppFonts.sans(fontSize: 13.5, color: title == null ? AppTheme.ink : AppTheme.muted)),
+          ]),
+        ),
+      ]),
+    );
+
+Widget _notConfigured() => _banner(
+      'Airbnb, Booking.com and other channels appear here once your channel connection is set up. iCal links keep working meanwhile.',
+      icon: Icons.cloud_off_outlined,
+      title: 'OTA connections aren\'t switched on for this workspace yet',
+    );
+
+Widget _empty(IconData icon, String title, String subtitle, {Widget? action}) => Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 460),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 40, color: AppTheme.forest),
+            const SizedBox(height: 8),
+            Text(title, textAlign: TextAlign.center, style: AppFonts.sans(fontSize: 18, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(subtitle, textAlign: TextAlign.center, style: AppFonts.sans(color: AppTheme.muted)),
+            if (action != null) ...[const SizedBox(height: 14), action],
+          ]),
+        ),
+      ),
+    );
+
+BoxDecoration _cardBox({bool dashed = false}) => BoxDecoration(
+      color: dashed ? AppTheme.paper : Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: const Color(0xFFDFE3D8)),
+      boxShadow: dashed ? null : const [BoxShadow(color: Color(0x0D203C31), blurRadius: 2, offset: Offset(0, 1))],
+    );
+
+/// Channel Manager — the single home for every OTA connection and sync section.
+class ChannelsScreen extends StatefulWidget {
+  const ChannelsScreen({super.key, required this.api, required this.bookings, required this.membership});
+
+  final ApiClient api;
+  final BookingsApi bookings;
+  final Membership membership;
+
+  @override
+  State<ChannelsScreen> createState() => _ChannelsScreenState();
+}
+
+class _ChannelsScreenState extends State<ChannelsScreen> {
+  CmTab _tab = CmTab.overview;
+  List<Map>? _properties;
+  int _propertyId = 0;
+
+  bool get _canWrite => widget.membership.can('channels.write');
+
+  @override
+  void initState() {
+    super.initState();
+    _loadProperties();
+  }
+
+  Future<void> _loadProperties() async {
+    try {
+      final list = ((await widget.api.get('$_base/properties')) as List).cast<Map>();
+      if (!mounted) return;
+      setState(() {
+        _properties = list;
+        if (!list.any((p) => p['id'] == _propertyId)) {
+          final first = list.firstWhere((p) => p['status'] == 'activated', orElse: () => list.isEmpty ? const {} : list.first);
+          _propertyId = (first['id'] as num?)?.toInt() ?? 0;
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _properties = const []);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 980;
+    final current = _allTabs.firstWhere((t) => t.tab == _tab);
+    final props = _properties;
+    final property = props?.cast<Map?>().firstWhere((p) => p?['id'] == _propertyId, orElse: () => null);
+    final needsProperty = !{CmTab.overview, CmTab.sync, CmTab.ical}.contains(_tab);
+
+    Widget body;
+    if (_tab == CmTab.ical) {
+      body = IcalChannels(api: widget.api, bookings: widget.bookings, membership: widget.membership, embedded: true);
+    } else if (props == null) {
+      body = const Center(child: CircularProgressIndicator());
+    } else if (needsProperty && property == null) {
+      body = _empty(Icons.holiday_village_outlined, 'No properties yet', 'Create and publish a property, then connect it to your channels here.');
+    } else if (current.soon) {
+      body = _comingSoon(current);
+    } else {
+      final key = ValueKey('${_tab.name}-$_propertyId');
+      body = switch (_tab) {
+        CmTab.overview => _Overview(key: key, api: widget.api, onOpen: (t) => setState(() => _tab = t)),
+        CmTab.channels => _Channels(key: key, api: widget.api, property: property!, canWrite: _canWrite, onChanged: _loadProperties),
+        CmTab.mapping => _Mapping(key: key, api: widget.api, property: property!, canWrite: _canWrite, onConnect: () => setState(() => _tab = CmTab.channels)),
+        CmTab.inventory => _Embedded(key: key, api: widget.api, property: property!, screen: 'inventory', canWrite: _canWrite),
+        CmTab.messages => _Embedded(key: key, api: widget.api, property: property!, screen: 'messages', canWrite: _canWrite),
+        _ => _SyncLog(key: key, api: widget.api, canWrite: _canWrite),
+      };
+    }
+
+    final picker = needsProperty && (props?.isNotEmpty ?? false)
+        ? SizedBox(
+            width: wide ? 260 : double.infinity,
+            child: DropdownButtonFormField<int>(
+              initialValue: _propertyId == 0 ? null : _propertyId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Property', isDense: true),
+              items: [
+                for (final p in props!)
+                  DropdownMenuItem(value: (p['id'] as num).toInt(), child: Text('${p['title']}${p['status'] == 'activated' ? '' : ' (draft)'}', overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => setState(() => _propertyId = v ?? _propertyId),
+            ),
+          )
+        : null;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 18, wide ? 32 : 12, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        PageHeader(
+          bottomGap: 12,
+          child: Wrap(spacing: 12, runSpacing: 10, crossAxisAlignment: WrapCrossAlignment.end, children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: wide ? 640 : double.infinity),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+                Text('Channel Manager', style: AppFonts.sans(fontSize: 30, fontWeight: FontWeight.w600)),
+                Text('Connect Airbnb, Booking.com and more. Prices, availability and bookings stay in sync automatically.', style: AppFonts.sans(color: AppTheme.muted)),
+              ]),
+            ),
+            if (picker != null) picker,
+          ]),
+        ),
+        _tabBar(),
+        const SizedBox(height: 18),
+        Expanded(child: body),
+      ]),
+    );
+  }
+
+  /// One tab bar for every screen size; groups are separated by a thin divider.
+  Widget _tabBar() => Container(
+        height: 46,
+        decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFDFE3D8)))),
+        child: ListView(scrollDirection: Axis.horizontal, children: [
+          for (var gi = 0; gi < _groups.length; gi++) ...[
+            if (gi > 0) const Padding(padding: EdgeInsets.symmetric(horizontal: 6, vertical: 13), child: VerticalDivider(width: 1, thickness: 1, color: Color(0xFFDFE3D8))),
+            for (final t in _groups[gi].$2) _TabItem(def: t, active: t.tab == _tab, onTap: () => setState(() => _tab = t.tab)),
+          ],
+        ]),
+      );
+
+  Widget _comingSoon(_TabDef t) {
+    const text = {
+      CmTab.rooms: 'Room types and rate plans each channel receives, with their sync state.',
+      CmTab.rules: 'Per-channel price markups, stricter minimum stays and availability limits.',
+      CmTab.content: 'Photos, amenities, house rules and taxes as your channels show them.',
+      CmTab.bookings: 'Channel bookings with their full change history, plus Airbnb booking requests to accept or decline.',
+      CmTab.reviews: 'Guest reviews from every channel, with replies.',
+    };
+    return _empty(t.icon, '${t.label} is coming next', text[t.tab] ?? '');
+  }
+}
+
+class _TabItem extends StatelessWidget {
+  const _TabItem({required this.def, required this.active, required this.onTap});
+  final _TabDef def;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? AppTheme.forest : AppTheme.muted;
+    return InkWell(
+      key: Key('cm-tab-${def.tab.name}'),
+      onTap: onTap,
+      hoverColor: Colors.transparent,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: active ? AppTheme.terra : Colors.transparent, width: 2))),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(def.icon, size: 18, color: color),
+          const SizedBox(width: 7),
+          Text(def.label, style: AppFonts.sans(fontSize: 14, fontWeight: active ? FontWeight.w600 : FontWeight.w500, color: active ? AppTheme.forest : AppTheme.muted)),
+          if (def.soon) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), border: Border.all(color: const Color(0xFFDFE3D8))),
+              child: Text('Soon', style: AppFonts.sans(fontSize: 10.5, fontWeight: FontWeight.w600, color: AppTheme.hint)),
+            ),
+          ],
+        ]),
+      ),
+    );
+  }
+}
+
+/// Loads one JSON endpoint and rebuilds; shared by every tab.
+mixin _Loader<T extends StatefulWidget> on State<T> {
+  Map<String, dynamic>? data;
+  String? error;
+  Future<dynamic> fetch();
+
+  Future<void> load() async {
+    try {
+      final r = await fetch();
+      if (mounted) setState(() => (data = (r as Map).cast<String, dynamic>(), error = null));
+    } catch (e) {
+      if (mounted) setState(() => error = errorText(e));
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  Widget? loadingOrError() {
+    if (error != null) {
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(error!, style: AppFonts.sans(color: AppTheme.danger)),
+          const SizedBox(height: 10),
+          OutlinedButton(onPressed: load, child: const Text('Try again')),
+        ]),
+      );
+    }
+    if (data == null) return const Center(child: CircularProgressIndicator());
+    return null;
+  }
+}
+
+// ── Overview ────────────────────────────────────────────────────────────────
+class _Overview extends StatefulWidget {
+  const _Overview({super.key, required this.api, required this.onOpen});
+  final ApiClient api;
+  final void Function(CmTab) onOpen;
+
+  @override
+  State<_Overview> createState() => _OverviewState();
+}
+
+class _OverviewState extends State<_Overview> with _Loader {
+  @override
+  Future fetch() => widget.api.get('$_base/overview');
+
+  Future<void> _resolve(Map a) async {
+    try {
+      await widget.api.post('$_base/alerts/${a['id']}/resolve', {});
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    final d = data!;
+    final sync = (d['sync'] as Map).cast<String, dynamic>();
+    final alerts = ((d['alerts'] as List?) ?? const []).cast<Map>();
+    final byChannel = ((d['bookings_30d'] as List?) ?? const []).cast<Map>();
+    final failed = (sync['failed'] as num?) ?? 0;
+    final pending = (sync['pending'] as num?) ?? 0;
+    final syncTone = failed > 0 ? _Tone.bad : (pending > 0 ? _Tone.warn : _Tone.ok);
+
+    Widget card(String title, Widget child) => Container(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+          decoration: _cardBox(),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(title, style: AppFonts.sans(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            child,
+          ]),
+        );
+    Widget health(String label, String value, [_Tone? tone]) => Container(
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFDFE3D8)))),
+          child: Row(children: [
+            Expanded(child: Text(label, style: AppFonts.sans(color: AppTheme.muted))),
+            Text(value,
+                style: AppFonts.sans(
+                    fontWeight: FontWeight.w600, color: tone == _Tone.bad ? AppTheme.danger : (tone == _Tone.warn ? AppTheme.warningInk : AppTheme.ink))),
+          ]),
+        );
+
+    return RefreshIndicator(
+      onRefresh: load,
+      child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+        if (d['configured'] != true) ...[_notConfigured(), const SizedBox(height: 16)],
+        LayoutBuilder(builder: (context, c) {
+          final cols = c.maxWidth >= 860 ? 4 : (c.maxWidth >= 420 ? 2 : 1);
+          final w = (c.maxWidth - (cols - 1) * 12) / cols;
+          return Wrap(spacing: 12, runSpacing: 12, children: [
+            _Stat(width: w, label: 'Properties on channels', value: '${d['properties']['connected']} / ${d['properties']['total']}', icon: Icons.holiday_village_outlined, onTap: () => widget.onOpen(CmTab.channels)),
+            _Stat(width: w, label: 'Channel bookings · 30 days', value: '${d['totals_30d']['bookings']}', icon: Icons.luggage_outlined),
+            _Stat(width: w, label: 'Channel revenue · 30 days', value: money((d['totals_30d']['revenue'] as num?) ?? 0), icon: Icons.payments_outlined),
+            _Stat(
+              width: w,
+              label: 'Sync',
+              value: failed > 0 ? '$failed failed' : (pending > 0 ? '$pending sending' : 'Up to date'),
+              icon: Icons.sync,
+              tone: syncTone,
+              onTap: () => widget.onOpen(CmTab.sync),
+            ),
+          ]);
+        }),
+        const SizedBox(height: 16),
+        LayoutBuilder(builder: (context, c) {
+          final two = c.maxWidth >= 700;
+          final channelsCard = card(
+            'Bookings by channel · last 30 days',
+            byChannel.isEmpty
+                ? Padding(padding: const EdgeInsets.symmetric(vertical: 12), child: Text('No channel bookings yet.', style: AppFonts.sans(color: AppTheme.muted)))
+                : Column(children: [
+                    for (final r in byChannel)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 8),
+                        child: Row(children: [
+                          Expanded(child: Text('${r['channel']}', style: AppFonts.sans(fontWeight: FontWeight.w600))),
+                          Text('${r['bookings']} bookings', style: AppFonts.sans(color: AppTheme.muted)),
+                          const SizedBox(width: 16),
+                          Text(money((r['revenue'] as num?) ?? 0), style: AppFonts.sans(fontWeight: FontWeight.w600)),
+                        ]),
+                      ),
+                  ]),
+          );
+          final healthCard = card('Sync health', Column(children: [
+            health('Last update sent', _ago(sync['last_sent_at'] as String?)),
+            health('Bookings checked', _ago(sync['feed_polled_at'] as String?), sync['feed_ok'] == false ? _Tone.bad : null),
+            health('Bookings waiting to import', '${sync['bookings_waiting'] ?? 0}', ((sync['bookings_waiting'] as num?) ?? 0) > 0 ? _Tone.warn : null),
+            health('Double-booking conflicts', '${d['open_conflicts']}', ((d['open_conflicts'] as num?) ?? 0) > 0 ? _Tone.warn : null),
+          ]));
+          return two
+              ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: channelsCard), const SizedBox(width: 12), Expanded(child: healthCard)])
+              : Column(children: [channelsCard, const SizedBox(height: 12), healthCard]);
+        }),
+        const SizedBox(height: 16),
+        card(
+          'Needs attention',
+          alerts.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Row(children: [
+                    const Icon(Icons.check_circle, color: AppTheme.success, size: 20),
+                    const SizedBox(width: 8),
+                    Text('Nothing needs your attention.', style: AppFonts.sans(color: AppTheme.muted)),
+                  ]),
+                )
+              : Column(children: [
+                  for (final a in alerts)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        const Icon(Icons.warning_amber_rounded, color: AppTheme.warningInk, size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text('${a['title']}', style: AppFonts.sans(fontWeight: FontWeight.w600)),
+                            if ((a['body'] ?? '').toString().isNotEmpty) Text('${a['body']}', style: AppFonts.sans(fontSize: 13.5, color: AppTheme.muted)),
+                            Text(_ago(a['created_at'] as String?), style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
+                          ]),
+                        ),
+                        TextButton(onPressed: () => _resolve(a), child: const Text('Mark done')),
+                      ]),
+                    ),
+                ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class _Stat extends StatelessWidget {
+  const _Stat({required this.width, required this.label, required this.value, required this.icon, this.tone, this.onTap});
+  final double width;
+  final String label;
+  final String value;
+  final IconData icon;
+  final _Tone? tone;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = switch (tone) {
+      _Tone.ok => AppTheme.success,
+      _Tone.warn => AppTheme.warningInk,
+      _Tone.bad => AppTheme.danger,
+      _ => AppTheme.ink,
+    };
+    return SizedBox(
+      width: width,
+      child: Material(
+        color: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: const BorderSide(color: Color(0xFFDFE3D8))),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Icon(icon, size: 18, color: AppTheme.muted),
+                const SizedBox(width: 8),
+                Expanded(child: Text(label, style: AppFonts.sans(fontSize: 13, color: AppTheme.muted), overflow: TextOverflow.ellipsis)),
+              ]),
+              const SizedBox(height: 8),
+              Text(value, style: AppFonts.display(fontSize: 24, fontWeight: FontWeight.w600, color: color)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ── Channels ────────────────────────────────────────────────────────────────
+const _marks = <String, (Color, String)>{
+  'ABB': (Color(0xFFFF5A5F), 'A'),
+  'BDC': (Color(0xFF003580), 'B.'),
+  'EXP': (Color(0xFFFFC72C), 'E'),
+  'AGO': (Color(0xFF5C2D91), 'a'),
+  'VRB': (Color(0xFF1C4695), 'V'),
+  'GHA': (Color(0xFF4285F4), 'G'),
+};
+
+Widget _channelMark(String? code) {
+  final (bg, letter) = _marks[code] ?? (AppTheme.forest, (code ?? '?').substring(0, 1));
+  return Container(
+    width: 34,
+    height: 34,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(9)),
+    child: Text(letter, style: AppFonts.sans(fontWeight: FontWeight.w800, fontSize: 15, color: code == 'EXP' ? const Color(0xFF1A1A1A) : Colors.white)),
+  );
+}
+
+class _Channels extends StatefulWidget {
+  const _Channels({super.key, required this.api, required this.property, required this.canWrite, required this.onChanged});
+  final ApiClient api;
+  final Map property;
+  final bool canWrite;
+  final VoidCallback onChanged;
+
+  @override
+  State<_Channels> createState() => _ChannelsState();
+}
+
+class _ChannelsState extends State<_Channels> with _Loader {
+  String? _busy;
+  String? _frame;
+
+  @override
+  Future fetch() => widget.api.get('$_base/channels?property_id=${widget.property['id']}');
+
+  Future<void> _openConnect() async {
+    setState(() => _busy = 'connect');
+    try {
+      final r = (await widget.api.post('$_base/connect-session', {'property_id': widget.property['id'], 'screen': 'channels'}) as Map);
+      if (!mounted) return;
+      setState(() => _frame = '${r['url']}');
+      if (r['synced'] == true) widget.onChanged();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _toggle(Map c) async {
+    final active = c['active'] == true;
+    if (active) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Pause ${c['name']}?'),
+          content: const Text('This channel stops receiving prices and availability, and guests can\'t book it until you resume.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), style: TextButton.styleFrom(foregroundColor: AppTheme.danger), child: const Text('Pause')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
+    setState(() => _busy = '${c['id']}');
+    try {
+      await widget.api.post('$_base/channels/${c['id']}/${active ? 'deactivate' : 'activate'}', {});
+      if (mounted) showSnack(context, active ? '${c['name']} paused' : '${c['name']} is live');
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    final d = data!;
+    if (d['configured'] != true) return ListView(children: [_notConfigured()]);
+    if (_frame != null) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          OutlinedButton.icon(
+            onPressed: () {
+              setState(() => _frame = null);
+              load();
+              widget.onChanged();
+            },
+            icon: const Icon(Icons.arrow_back, size: 18),
+            label: const Text('Done'),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Text('Connecting ${widget.property['title']}. Sign in to the channel, then match each of your rooms.', style: AppFonts.sans(fontSize: 13.5, color: AppTheme.muted))),
+        ]),
+        const SizedBox(height: 10),
+        Expanded(
+          child: Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: _cardBox(),
+            child: embedFrame(
+              url: _frame!,
+              title: 'Connect a channel',
+              fallback: _empty(Icons.open_in_browser, 'Open on the web', 'Connecting a channel needs the web version of Bleiben. Open Channel Manager in your browser to finish.'),
+            ),
+          ),
+        ),
+      ]);
+    }
+    final channels = ((d['channels'] as List?) ?? const []).cast<Map>();
+    final offered = ((d['offered'] as List?) ?? const []).cast<Map>();
+    final connected = channels.map((c) => c['code']).toSet();
+    final draft = widget.property['status'] != 'activated';
+
+    Widget tile(Widget child, {bool dashed = false}) => Container(padding: const EdgeInsets.fromLTRB(16, 14, 16, 8), decoration: _cardBox(dashed: dashed), child: child);
+
+    return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      if (draft) ...[_banner('Publish this property first. Channels can only sell published properties.'), const SizedBox(height: 16)],
+      LayoutBuilder(builder: (context, c) {
+        final cols = (c.maxWidth / 260).floor().clamp(1, 4);
+        final w = (c.maxWidth - (cols - 1) * 12) / cols;
+        return Wrap(spacing: 12, runSpacing: 12, children: [
+          for (final ch in channels)
+            SizedBox(
+              width: w,
+              child: tile(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  _channelMark(ch['code'] as String?),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('${ch['name']}', style: AppFonts.sans(fontWeight: FontWeight.w700)),
+                      Text('Updated ${_ago(ch['updated_at'] as String?)}', style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
+                    ]),
+                  ),
+                  _pill(ch['active'] == true ? _Tone.ok : _Tone.idle, ch['active'] == true ? 'Live' : 'Paused'),
+                ]),
+                if (widget.canWrite)
+                  Row(children: [
+                    TextButton(onPressed: _busy != null || draft ? null : () => _toggle(ch), child: Text(ch['active'] == true ? 'Pause' : 'Resume')),
+                    TextButton(onPressed: _busy != null || draft ? null : _openConnect, child: const Text('Settings')),
+                  ]),
+              ])),
+            ),
+          for (final o in offered.where((o) => !connected.contains(o['code'])))
+            SizedBox(
+              width: w,
+              child: tile(
+                dashed: true,
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    _channelMark(o['code'] as String?),
+                    const SizedBox(width: 10),
+                    Expanded(child: Text('${o['name']}', style: AppFonts.sans(fontWeight: FontWeight.w700))),
+                    _pill(_Tone.idle, 'Not connected'),
+                  ]),
+                  if (widget.canWrite)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10, bottom: 6),
+                      child: OutlinedButton.icon(
+                        onPressed: _busy != null || draft ? null : _openConnect,
+                        icon: _busy == 'connect' ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.add_link, size: 18),
+                        label: const Text('Connect'),
+                      ),
+                    ),
+                ]),
+              ),
+            ),
+        ]);
+      }),
+      const SizedBox(height: 16),
+      Text('After you connect a channel, its bookings import into Reservations and every price, block and booking in Bleiben updates it within a minute.',
+          style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+    ]);
+  }
+}
+
+// ── Mapping ─────────────────────────────────────────────────────────────────
+class _Mapping extends StatefulWidget {
+  const _Mapping({super.key, required this.api, required this.property, required this.canWrite, required this.onConnect});
+  final ApiClient api;
+  final Map property;
+  final bool canWrite;
+  final VoidCallback onConnect;
+
+  @override
+  State<_Mapping> createState() => _MappingState();
+}
+
+class _MappingState extends State<_Mapping> with _Loader {
+  @override
+  Future fetch() => widget.api.get('$_base/mapping?property_id=${widget.property['id']}');
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    final d = data!;
+    if (d['configured'] != true) return ListView(children: [_notConfigured()]);
+    final channels = ((d['channels'] as List?) ?? const []).cast<Map>();
+    final rooms = ((d['rooms'] as List?) ?? const []).cast<Map>();
+    if (d['property']['connected'] != true) {
+      return _empty(Icons.account_tree_outlined, 'Not on any channel yet', 'Connect a channel first. Your rooms appear here so you can check each one is matched.',
+          action: widget.canWrite ? ElevatedButton(onPressed: widget.onConnect, child: const Text('Go to Channels')) : null);
+    }
+    var unmapped = 0;
+    for (final r in rooms) {
+      unmapped += ((r['channels'] as List?) ?? const []).where((c) => c['mapped'] != true).length;
+    }
+    TextStyle head = AppFonts.sans(fontSize: 12, fontWeight: FontWeight.w600, color: AppTheme.muted, letterSpacing: 0.5);
+    return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      if (d['channels_error'] != null) ...[_banner('Couldn\'t load channels: ${d['channels_error']}'), const SizedBox(height: 12)],
+      if (unmapped > 0) ...[
+        _banner('$unmapped room ${unmapped == 1 ? 'match is' : 'matches are'} missing. Bookings for unmatched rooms wait until you match them in the channel\'s settings.',
+            icon: Icons.link_off),
+        const SizedBox(height: 12),
+      ],
+      Container(
+        decoration: _cardBox(),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: DataTable(
+            headingRowHeight: 40,
+            columns: [
+              DataColumn(label: Text('ROOM', style: head)),
+              DataColumn(label: Text('UNITS', style: head)),
+              DataColumn(label: Text('SENT TO CHANNELS', style: head)),
+              for (final c in channels) DataColumn(label: Text('${c['name']}'.toUpperCase(), style: head)),
+            ],
+            rows: [
+              for (final r in rooms)
+                DataRow(cells: [
+                  DataCell(Text('${r['name']}', style: AppFonts.sans(fontWeight: FontWeight.w600))),
+                  DataCell(Text('${r['units']}')),
+                  DataCell(r['synced'] == true ? _pill(_Tone.ok, 'Yes · ${_ago(r['synced_at'] as String?)}') : _pill(_Tone.warn, 'Not yet')),
+                  for (final c in ((r['channels'] as List?) ?? const []).cast<Map>())
+                    DataCell(c['mapped'] == true ? _pill(_Tone.ok, 'Matched') : _pill(_Tone.bad, 'Not matched')),
+                ]),
+            ],
+          ),
+        ),
+      ),
+      if (channels.isEmpty) Padding(padding: const EdgeInsets.all(14), child: Text('No channels connected to this property yet.', style: AppFonts.sans(color: AppTheme.muted))),
+      if (widget.canWrite && channels.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 12),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(onPressed: widget.onConnect, icon: const Icon(Icons.edit, size: 18), label: const Text('Fix matches in channel settings')),
+          ),
+        ),
+    ]);
+  }
+}
+
+// ── Embedded screens (Inventory, Messages) ──────────────────────────────────
+class _Embedded extends StatefulWidget {
+  const _Embedded({super.key, required this.api, required this.property, required this.screen, required this.canWrite});
+  final ApiClient api;
+  final Map property;
+  final String screen;
+  final bool canWrite;
+
+  @override
+  State<_Embedded> createState() => _EmbeddedState();
+}
+
+class _EmbeddedState extends State<_Embedded> with _Loader {
+  String? _url;
+  bool _busy = false;
+
+  @override
+  Future fetch() => widget.api.get('$_base/overview');
+
+  Future<void> _open() async {
+    setState(() => _busy = true);
+    try {
+      final r = (await widget.api.post('$_base/connect-session', {'property_id': widget.property['id'], 'screen': widget.screen}) as Map);
+      if (mounted) setState(() => _url = '${r['url']}');
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    if (data!['configured'] != true) return ListView(children: [_notConfigured()]);
+    final inventory = widget.screen == 'inventory';
+    final icon = inventory ? Icons.calendar_view_month_outlined : Icons.forum_outlined;
+    final title = inventory ? 'What your channels see' : 'Guest messages from your channels';
+    if (_url != null) {
+      return Container(
+        clipBehavior: Clip.antiAlias,
+        margin: const EdgeInsets.only(bottom: 16),
+        decoration: _cardBox(),
+        child: embedFrame(url: _url!, title: title, fallback: _empty(Icons.open_in_browser, 'Open on the web', 'This screen needs the web version of Bleiben.')),
+      );
+    }
+    if (widget.property['connected'] != true) return _empty(icon, 'Not on any channel yet', 'Connect a channel in the Channels tab first.');
+    return _empty(
+      icon,
+      title,
+      inventory
+          ? 'Availability, prices and stay rules per date, exactly as your channels receive them. Change them in Calendar — updates reach every channel automatically.'
+          : 'Chat with Airbnb and Booking.com guests without leaving Bleiben.',
+      action: widget.canWrite || inventory
+          ? ElevatedButton(
+              onPressed: _busy ? null : _open,
+              child: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : Text(inventory ? 'Open inventory' : 'Open messages'),
+            )
+          : null,
+    );
+  }
+}
+
+// ── Sync log ────────────────────────────────────────────────────────────────
+const _kindLabel = {'availability': 'Availability', 'restrictions': 'Prices', 'both': 'Prices + availability'};
+const _eventLabel = {
+  'booking': 'Booking update',
+  'booking_new': 'New booking',
+  'booking_modification': 'Booking changed',
+  'booking_cancellation': 'Booking cancelled',
+  'booking_unmapped_room': 'Booking for unmatched room',
+  'booking_unmapped_rate': 'Booking for unmatched rate',
+  'non_acked_booking': 'Booking waiting',
+  'sync_error': 'Channel error',
+  'sync_warning': 'Channel warning',
+  'rate_error': 'Price rejected',
+  'message': 'Guest message',
+  'ari': 'Inventory change',
+};
+const _statusLabel = {
+  'sent': 'Sent',
+  'pending': 'Waiting',
+  'sending': 'Sending',
+  'failed': 'Failed',
+  'skipped': 'Skipped',
+  'processed': 'Done',
+  'received': 'Received',
+  'error': 'Error',
+};
+_Tone _statusTone(String s) => switch (s) {
+      'sent' || 'processed' => _Tone.ok,
+      'failed' || 'error' => _Tone.bad,
+      'skipped' => _Tone.idle,
+      _ => _Tone.warn,
+    };
+
+String _range(String from, String to) =>
+    from.substring(0, 4) == to.substring(0, 4) ? '${prettyDate(from)} → ${prettyDate(to)}' : '${prettyDate(from, year: true)} → ${prettyDate(to, year: true)}';
+
+class _SyncLog extends StatefulWidget {
+  const _SyncLog({super.key, required this.api, required this.canWrite});
+  final ApiClient api;
+  final bool canWrite;
+
+  @override
+  State<_SyncLog> createState() => _SyncLogState();
+}
+
+class _SyncLogState extends State<_SyncLog> with _Loader {
+  bool _outgoing = true;
+  int? _busy;
+
+  @override
+  Future fetch() => widget.api.get('$_base/sync-log');
+
+  Future<void> _retry(Map j) async {
+    setState(() => _busy = (j['id'] as num).toInt());
+    try {
+      final r = (await widget.api.post('$_base/outbox/${j['id']}/retry', {}) as Map);
+      if (mounted) showSnack(context, r['job']?['status'] == 'sent' ? 'Sent' : 'Still failing — we\'ll keep trying');
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+      load();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    final d = data!;
+    final jobs = ((d['jobs'] as List?) ?? const []).cast<Map>();
+    final events = ((d['events'] as List?) ?? const []).cast<Map>();
+    final feed = d['feed'] as Map?;
+
+    Widget row(List<Widget> children) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: const BoxDecoration(border: Border(bottom: BorderSide(color: Color(0xFFDFE3D8)))),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: children),
+        );
+
+    return RefreshIndicator(
+      onRefresh: load,
+      child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+        if (d['configured'] != true) ...[_notConfigured(), const SizedBox(height: 12)],
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          SegmentedButton<bool>(
+            showSelectedIcon: false,
+            segments: [
+              ButtonSegment(value: true, label: Text('Sent to channels (${jobs.length})')),
+              ButtonSegment(value: false, label: Text('From channels (${events.length})')),
+            ],
+            selected: {_outgoing},
+            onSelectionChanged: (s) => setState(() => _outgoing = s.first),
+          ),
+          Text(
+            feed == null ? 'Bookings not checked yet' : 'Bookings checked ${_ago(feed['last_poll_at'] as String?)}${feed['ok'] == false ? ' · ${feed['last_error']}' : ''}',
+            style: AppFonts.sans(fontSize: 13, color: AppTheme.muted),
+          ),
+          IconButton(onPressed: load, tooltip: 'Refresh', icon: const Icon(Icons.refresh)),
+        ]),
+        const SizedBox(height: 12),
+        Container(
+          decoration: _cardBox(),
+          child: _outgoing
+              ? (jobs.isEmpty
+                  ? Padding(padding: const EdgeInsets.all(16), child: Text('Nothing sent yet. Changes to prices, blocks and bookings show up here.', style: AppFonts.sans(color: AppTheme.muted)))
+                  : Column(children: [
+                      for (final j in jobs)
+                        row([
+                          SizedBox(width: 84, child: Align(alignment: Alignment.centerLeft, child: _pill(_statusTone('${j['status']}'), _statusLabel[j['status']] ?? '${j['status']}'))),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text('${j['property']} · ${j['room']}', style: AppFonts.sans(fontWeight: FontWeight.w600)),
+                              Text('${_kindLabel[j['kind']] ?? j['kind']} · ${_range('${j['from']}', '${j['to']}')} · ${_ago((j['sent_at'] ?? j['updated_at']) as String?)}',
+                                  style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+                              if (j['last_error'] != null && j['status'] != 'sent')
+                                Text('${j['last_error']}${(j['attempts'] as num? ?? 0) > 0 ? ' · try ${j['attempts']}' : ''}', style: AppFonts.sans(fontSize: 12.5, color: AppTheme.danger)),
+                            ]),
+                          ),
+                          if (widget.canWrite && (j['status'] == 'failed' || (j['status'] == 'pending' && (j['attempts'] as num? ?? 0) > 0)))
+                            TextButton(onPressed: _busy == j['id'] ? null : () => _retry(j), child: const Text('Retry')),
+                        ]),
+                    ]))
+              : (events.isEmpty
+                  ? Padding(padding: const EdgeInsets.all(16), child: Text('No messages from channels yet. New bookings, changes and channel errors show up here.', style: AppFonts.sans(color: AppTheme.muted)))
+                  : Column(children: [
+                      for (final e in events)
+                        row([
+                          SizedBox(width: 84, child: Align(alignment: Alignment.centerLeft, child: _pill(_statusTone('${e['status']}'), _statusLabel[e['status']] ?? '${e['status']}'))),
+                          Expanded(
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(_eventLabel[e['event']] ?? '${e['event']}', style: AppFonts.sans(fontWeight: FontWeight.w600)),
+                              Text(_ago(e['received_at'] as String?), style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+                              if (e['error'] != null) Text('${e['error']}', style: AppFonts.sans(fontSize: 12.5, color: AppTheme.danger)),
+                            ]),
+                          ),
+                        ]),
+                    ])),
+        ),
+      ]),
+    );
+  }
+}

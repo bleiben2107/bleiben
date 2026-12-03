@@ -20,8 +20,8 @@ function when(iso: string | null | undefined) {
   return `${prettyDate(ymd(t))}, ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
 }
 
-/** Channel Manager — iCal sync: connected calendars, connect/map/disconnect, export links, sync history/errors and conflicts. */
-export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; bookings: BookingsApi; membership: Membership }) {
+/** iCal sync (Channel Manager → iCal links tab): connected calendars, connect/map/disconnect, export links, sync history/errors and conflicts. */
+export function IcalChannels({ api, bookings, membership, embedded = false }: { api: ApiClient; bookings: BookingsApi; membership: Membership; embedded?: boolean }) {
   const app = useApp();
   const wide = useWidth() >= 900;
   const [data, setData] = useState<Json | null>(null);
@@ -244,11 +244,11 @@ export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; 
     );
 
   return (
-    <div className="col" style={{ height: "100%", padding: `18px ${wide ? 32 : 12}px 0` }}>
-      <div className="row page-head" style={{ gap: 12, flexWrap: "wrap", marginBottom: 6 }}>
+    <div className="col" style={{ height: "100%", padding: embedded ? 0 : `18px ${wide ? 32 : 12}px 0` }}>
+      <div className={`row${embedded ? "" : " page-head"}`} style={{ gap: 12, flexWrap: "wrap", marginBottom: 6 }}>
         <div className="grow" style={{ minWidth: 240 }}>
-          <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 30, fontWeight: 600 }}>Channel Manager</div>
-          <div className="muted">{`Sync Airbnb, Booking.com and other calendars with iCal links. iCal isn't instant — calendars refresh every ${d.sync_every_minutes} minutes.`}</div>
+          {embedded ? null : <div style={{ fontFamily: "var(--font-display)", letterSpacing: "-0.04em", fontSize: 30, fontWeight: 600 }}>Channel Manager</div>}
+          <div className="muted">{`For sites not connected directly: sync calendars with iCal links. iCal isn't instant — calendars refresh every ${d.sync_every_minutes} minutes.`}</div>
         </div>
         {canWrite ? (
           <Button id="connect-calendar" icon="add_link" disabled={busy} onClick={() => connect()} style={{ width: 200 }}>

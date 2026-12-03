@@ -169,6 +169,24 @@ export function createChannexClient({
     ackBookingRevision(id) {
       return request("POST", `/booking_revisions/${id}/ack`);
     },
+    listChannels(query) {
+      return request("GET", "/channels", { query });
+    },
+    getChannel(id) {
+      return request("GET", `/channels/${id}`);
+    },
+    activateChannel(id) {
+      return request("POST", `/channels/${id}/activate`);
+    },
+    deactivateChannel(id) {
+      return request("POST", `/channels/${id}/deactivate`);
+    },
+    /** One-time token (15 min, single use) that opens the embedded channel screens. */
+    createOneTimeToken({ propertyId, groupId, username }) {
+      return request("POST", "/auth/one_time_token", {
+        body: { one_time_token: { property_id: propertyId, ...(groupId ? { group_id: groupId } : {}), username } },
+      });
+    },
     listWebhooks(query) {
       return request("GET", "/webhooks", { query });
     },
