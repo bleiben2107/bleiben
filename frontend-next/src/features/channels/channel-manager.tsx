@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/components/app-provider";
-import { Button, Chip, Empty, ErrorBox, Icon, IconButton, Loading, SelectField, TextField, useWidth } from "@/components/ui";
+import { Button, Chip, Empty, ErrorBox, Icon, IconButton, Loading, SelectField, SwitchTile, TextField, useWidth } from "@/components/ui";
 import type { ApiClient, Json } from "@/lib/api";
 import type { Membership } from "@/lib/auth";
 import { addDays, ymd } from "@/lib/dates";
@@ -15,7 +15,7 @@ import { IcalChannels } from "./channels-screen";
 
 const BASE = "/api/channels/channex";
 
-type TabKey = "overview" | "channels" | "mapping" | "rooms" | "inventory" | "bookings" | "messages" | "reviews" | "rules" | "content" | "sync" | "ical" | "analytics";
+type TabKey = "overview" | "channels" | "mapping" | "rooms" | "inventory" | "bookings" | "messages" | "reviews" | "rules" | "content" | "sync" | "ical" | "analytics" | "alerts";
 type TabDef = { key: TabKey; label: string; icon: string; soon?: boolean };
 
 /** Every section of the channel manager, in one module (docs/channex/architecture.md §4). */
@@ -50,6 +50,7 @@ const GROUPS: { title: string; tabs: TabDef[] }[] = [
     tabs: [
       { key: "analytics", label: "Analytics", icon: "insights" },
       { key: "sync", label: "Sync log", icon: "sync_alt" },
+      { key: "alerts", label: "Alerts", icon: "notifications_active" },
       { key: "ical", label: "iCal links", icon: "link" },
     ],
   },
@@ -106,7 +107,7 @@ export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; 
 
   const current = ALL_TABS.find((t) => t.key === tab)!;
   const property = properties?.find((p) => p.id === propertyId) ?? null;
-  const needsProperty = !["overview", "sync", "ical", "analytics"].includes(tab);
+  const needsProperty = !["overview", "sync", "ical", "analytics", "alerts"].includes(tab);
 
   // One tab bar for every screen size; groups are separated by a thin divider.
   const tabBar = (
@@ -132,6 +133,7 @@ export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; 
   else if (needsProperty && !property) body = <Empty icon="holiday_village" title="No properties yet" subtitle="Create and publish a property, then connect it to your channels here." />;
   else if (current.soon) body = <ComingSoon tab={current} />;
   else if (tab === "overview") body = <Overview api={api} onOpen={setTab} />;
+  else if (tab === "alerts") body = <Alerts api={api} canWrite={canWrite} />;
   else if (tab === "analytics") body = <Analytics api={api} properties={properties} />;
   else if (tab === "channels") body = <Channels api={api} property={property!} canWrite={canWrite} onChanged={loadProperties} />;
   else if (tab === "mapping") body = <Mapping api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
@@ -197,6 +199,94 @@ function useLoad<T>(fn: () => Promise<T>, deps: React.DependencyList) {
     load();
   }, [load]);
   return { data, error, load };
+}
+
+// ── Alerts ──────────────────────────────────────────────────────────────────
+const HOURS = Array.from({ length: 24 }, (_, h) => ({ value: h, label: `${h === 0 ? 12 : h > 12 ? h - 12 : h}:00 ${h < 12 ? "am" : "pm"}` }));
+
+function DigestDialog({ digest, close }: { digest: Json; close: () => void }) {
+  return (
+    <>
+      <div className="dialog-title">{digest.title}</div>
+      <div className="dialog-body">
+        <pre id="cm-digest-preview" style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", fontSize: 14, margin: 0, lineHeight: 1.6 }}>
+          {digest.body}
+        </pre>
+        {digest.quiet ? <div className="muted" style={{ marginTop: 10, fontSize: 13 }}>Nothing happened, so with &ldquo;Skip quiet days&rdquo; on this one wouldn&apos;t be sent.</div> : null}
+      </div>
+      <div className="dialog-actions">
+        <Button kind="text" onClick={() => close()}>
+          Close
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function Alerts({ api, canWrite }: { api: ApiClient; canWrite: boolean }) {
+  const app = useApp();
+  const { data, error, load } = useLoad(() => api.get(`${BASE}/alert-settings`), [api]);
+  const [saving, setSaving] = useState(false);
+  if (error) return <ErrorBox message={error} onRetry={load} />;
+  if (!data) return <Loading />;
+  const save = async (body: Json) => {
+    setSaving(true);
+    try {
+      await api.patch(`${BASE}/alert-settings`, body);
+      await load();
+      app.snack("Saved");
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const preview = async () => {
+    try {
+      const d = await api.get(`${BASE}/digest-preview`);
+      await app.openDialog((c) => <DigestDialog digest={d} close={c} />, { width: 560 });
+    } catch (e) {
+      app.snack(errorText(e));
+    }
+  };
+  const kinds = (data.kinds as Json[]) ?? [];
+  const digestOn = kinds.find((k) => k.key === "channel_digest")?.on !== false;
+  const off = !canWrite || saving;
+  return (
+    <div id="cm-alerts" className="cm-two">
+      <div className="card cm-card">
+        <div className="cm-card-title">Tell me when</div>
+        <div className="muted" style={{ fontSize: 13, marginBottom: 6 }}>Alerts appear in Notifications and are emailed to owners and managers.</div>
+        {kinds
+          .filter((k) => k.key !== "channel_digest")
+          .map((k) => (
+            <SwitchTile key={k.key} title={k.label} checked={k.on !== false} disabled={off} onChange={(v) => save({ kinds: { [k.key]: v } })} />
+          ))}
+        <div style={{ borderTop: "1px solid var(--border)", marginTop: 6, paddingTop: 6 }}>
+          <SwitchTile title="Email these alerts" subtitle="Off: they still appear in Notifications." checked={data.owner_email !== false} disabled={off} onChange={(v) => save({ owner_email: v })} />
+        </div>
+      </div>
+      <div className="card cm-card">
+        <div className="cm-card-title">Daily summary</div>
+        <SwitchTile
+          title="Send a daily channel summary"
+          subtitle="New, changed and cancelled channel bookings, today's arrivals, and anything that needs attention."
+          checked={digestOn}
+          disabled={off}
+          onChange={(v) => save({ kinds: { channel_digest: v } })}
+        />
+        <div style={{ width: 200, margin: "8px 0" }}>
+          <SelectField label="Send at (India time)" value={Number(data.digest_hour)} options={HOURS} disabled={off || !digestOn} onChange={(v) => save({ digest_hour: v })} />
+        </div>
+        <SwitchTile title="Skip quiet days" subtitle="Don't send it when nothing happened." checked={data.digest_skip_quiet !== false} disabled={off || !digestOn} onChange={(v) => save({ digest_skip_quiet: v })} />
+        <div style={{ marginTop: 10 }}>
+          <Button small kind="outline" icon="visibility" id="cm-digest-preview-btn" onClick={preview}>
+            Preview today&apos;s summary
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 // ── Analytics ───────────────────────────────────────────────────────────────

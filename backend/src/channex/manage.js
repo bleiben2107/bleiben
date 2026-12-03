@@ -4,7 +4,7 @@ import { InputError, addDays, nowIso, roomNights, todayStr, toDate } from "../bo
 import { config } from "../config.js";
 import { ChannexError } from "./client.js";
 import { formatRate } from "./model.js";
-import { recordChannexAlert } from "./service.js";
+import { raiseChannelAlert } from "./service.js";
 
 const CHANNEL_NAMES = {
   ABB: "Airbnb",
@@ -410,7 +410,7 @@ function pick(res, id) {
  * Compares the next `days` nights of prices, availability and stay rules
  * that channels hold with Bleiben's own values, and stores the result.
  */
-export async function reconcileProperty(db, channex, property, { days = 365 } = {}) {
+export async function reconcileProperty(db, channex, property, { days = 365, services = {} } = {}) {
   const from = todayStr();
   const to = addDays(from, days);
   const last = addDays(to, -1);
@@ -468,14 +468,14 @@ export async function reconcileProperty(db, channex, property, { days = 365 } = 
   const doc = { ...base, rooms: rooms_out, total, error: null };
   await saveReconcile(db, doc);
   if (total > 0) {
-    await recordChannexAlert(db, {
+    await raiseChannelAlert(db, services, {
       orgId: property.org_id,
       propertyId: property.id,
       kind: "reconcile_mismatch",
       title: `Channels differ on ${total} night${total === 1 ? "" : "s"} · ${property.title || "Property"}`,
-      body: "Open Channel Manager → Sync log to send Bleiben's values again.",
+      body: "Open Channel Manager → Inventory → Channel check to send Bleiben's values again.",
       key: `reconcile:${property.id}`,
-    });
+    }, "channel_mismatch");
   }
   return doc;
 }
@@ -487,14 +487,14 @@ async function saveReconcile(db, doc) {
 }
 
 /** Nightly check for every connected property not checked in the last 20 hours. */
-export async function reconcileDueProperties(db, channex, { maxAgeMs = 20 * 3600_000 } = {}) {
+export async function reconcileDueProperties(db, channex, { maxAgeMs = 20 * 3600_000, services = {} } = {}) {
   if (!channex?.configured) return { checked: 0 };
   const props = (await db.findDocs("properties", {})).filter((p) => p.channex_property_id && p.status !== "deleted");
   let checked = 0;
   for (const p of props) {
     const prev = await db.findDoc("channex_reconcile", { property_id: p.id });
     if (prev?.checked_at && Date.parse(prev.checked_at) > Date.now() - maxAgeMs) continue;
-    await reconcileProperty(db, channex, p);
+    await reconcileProperty(db, channex, p, { services });
     checked += 1;
   }
   return { checked };
