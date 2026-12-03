@@ -1,4 +1,4 @@
-import { InputError, addDays, todayStr } from "../bookings/core.js";
+import { InputError, addDays, nowIso, todayStr } from "../bookings/core.js";
 import { config } from "../config.js";
 import { ChannexError, createChannexClient } from "./client.js";
 import { verifyChannexHmac } from "./model.js";
@@ -6,8 +6,46 @@ import {
   createAriOutbox,
   handleChannexWebhookEvent,
   pullAndAckBookingRevisions,
+  setChannexState,
   syncPropertyToChannex,
 } from "./service.js";
+
+/** OTA codes used by Channex → names hosts know. */
+export const CHANNEL_NAMES = {
+  ABB: "Airbnb",
+  BDC: "Booking.com",
+  EXP: "Expedia",
+  AGO: "Agoda",
+  VRB: "Vrbo",
+  MMT: "MakeMyTrip",
+  GHA: "Google Hotels",
+  HWL: "Hostelworld",
+  HBD: "Hotelbeds",
+  OPN: "Open Channel",
+};
+/** Channels offered on the Connect screen, most used first. */
+export const OFFERED_CHANNELS = ["ABB", "BDC", "EXP", "AGO", "VRB", "GHA"];
+
+const channelName = (code, title) => CHANNEL_NAMES[String(code || "").toUpperCase()] || title || code || "Channel";
+
+/** Flattens a Channex channel resource into what Channel Manager shows. */
+export function publicChannel(resource) {
+  const a = resource?.attributes ?? resource ?? {};
+  const ratePlans = Array.isArray(a.rate_plans) ? a.rate_plans : [];
+  return {
+    id: resource?.id ?? a.id ?? null,
+    code: a.channel ?? null,
+    name: channelName(a.channel, a.title),
+    title: a.title ?? null,
+    active: a.is_active === true,
+    property_ids: Array.isArray(a.properties) ? a.properties : [],
+    mapped_rate_plan_ids: ratePlans.map((r) => r?.rate_plan_id).filter(Boolean),
+    updated_at: a.updated_at ?? null,
+  };
+}
+
+const isOtaBooking = (b) => Boolean(b.channex_unique_id || b.channex_ota_name);
+const CHANNEX_SCREENS = { channels: "/channels", inventory: "/inventory", messages: "/messages" };
 
 /**
  * Express controller for Channex API endpoints and signed webhook callbacks.
@@ -67,7 +105,7 @@ export function createChannexController(db, services = {}) {
       }
       const ari = req.body?.flush === false
         ? { flushed: 0, queued: synced.rooms.length, task_ids: [] }
-        : await outbox.flushProperty(property.id);
+        : await outbox.flushProperty(property.id, { force: true });
       return res.json({ ...synced, ari });
     }),
 
@@ -84,12 +122,12 @@ export function createChannexController(db, services = {}) {
       if (req.body?.property_id) {
         const property = await db.findDoc("properties", { id: Number(req.body.property_id), org_id: req.scope.org_id });
         if (!property) throw new InputError("Property not found", 404);
-        return res.json(await outbox.flushProperty(property.id));
+        return res.json(await outbox.flushProperty(property.id, { force: true }));
       }
       const pending = await db.findDocs("channex_outbox", { org_id: req.scope.org_id, status: "pending" });
       const propIds = [...new Set(pending.map((j) => j.property_id))];
       const results = [];
-      for (const pid of propIds) results.push({ property_id: pid, ...(await outbox.flushProperty(pid)) });
+      for (const pid of propIds) results.push({ property_id: pid, ...(await outbox.flushProperty(pid, { force: true })) });
       return res.json({ properties: results });
     }),
 
@@ -110,6 +148,225 @@ export function createChannexController(db, services = {}) {
       return res.json(result);
     }),
 
+    // ── Channel Manager tabs ────────────────────────────────────────────────
+    overview: handle(async (req, res) => {
+      const orgId = req.scope.org_id;
+      const properties = (await db.findDocs("properties", { org_id: orgId })).filter((p) => p.status !== "deleted");
+      const since = addDays(todayStr(), -30);
+      const bookings = (await db.findDocs("bookings", { org_id: orgId })).filter((b) => isOtaBooking(b) && (b.created_at || "").slice(0, 10) >= since);
+      const byChannel = {};
+      for (const b of bookings) {
+        const key = b.channex_ota_name || b.source;
+        byChannel[key] ??= { channel: key, bookings: 0, revenue: 0, cancelled: 0 };
+        byChannel[key].bookings += 1;
+        if (b.status === "cancelled") byChannel[key].cancelled += 1;
+        else byChannel[key].revenue += Number(b.total) || 0;
+      }
+      const jobs = await db.findDocs("channex_outbox", { org_id: orgId });
+      const alerts = (await db.findDocs("channex_alerts", { org_id: orgId })).filter((a) => a.status === "open");
+      const conflicts = (await db.findDocs("sync_conflicts", { org_id: orgId })).filter((c) => c.status === "open");
+      const feed = await db.findDoc("channex_state", { name: "booking_feed" });
+      const lastSent = jobs.map((j) => j.sent_at).filter(Boolean).sort().at(-1) ?? null;
+      return res.json({
+        configured: channex.configured,
+        properties: { total: properties.length, connected: properties.filter((p) => p.channex_property_id).length },
+        bookings_30d: Object.values(byChannel).sort((a, b) => b.bookings - a.bookings),
+        totals_30d: {
+          bookings: bookings.length,
+          revenue: bookings.filter((b) => b.status !== "cancelled").reduce((n, b) => n + (Number(b.total) || 0), 0),
+        },
+        sync: {
+          pending: jobs.filter((j) => j.status === "pending" || j.status === "sending").length,
+          failed: jobs.filter((j) => j.status === "failed").length,
+          last_sent_at: lastSent,
+          feed_polled_at: feed?.last_poll_at ?? null,
+          feed_ok: feed?.ok ?? null,
+          bookings_waiting: feed?.waiting ?? 0,
+        },
+        alerts: alerts.sort((a, b) => b.id - a.id).slice(0, 20),
+        open_conflicts: conflicts.length,
+      });
+    }),
+
+    listProperties: handle(async (req, res) => {
+      const properties = (await db.findDocs("properties", { org_id: req.scope.org_id })).filter((p) => p.status !== "deleted");
+      const out = [];
+      for (const p of properties.sort((a, b) => a.id - b.id)) {
+        const rooms = (await db.findDocs("rooms", { property_id: p.id })).filter((r) => r.status !== "archived");
+        out.push({
+          id: p.id,
+          title: p.title || "Untitled property",
+          status: p.status,
+          city: p.address?.city ?? null,
+          connected: Boolean(p.channex_property_id),
+          synced_at: p.channex_synced_at ?? null,
+          rooms: rooms.length,
+          rooms_synced: rooms.filter((r) => r.channex_room_type_id && r.channex_rate_plan_id).length,
+        });
+      }
+      return res.json(out);
+    }),
+
+    listChannels: handle(async (req, res) => {
+      const offered = OFFERED_CHANNELS.map((code) => ({ code, name: CHANNEL_NAMES[code] }));
+      let property = null;
+      if (req.query.property_id) {
+        property = await db.findDoc("properties", { id: Number(req.query.property_id), org_id: req.scope.org_id });
+        if (!property) throw new InputError("Property not found", 404);
+      }
+      if (!channex.configured) return res.json({ configured: false, channels: [], offered });
+      const org = await db.findDoc("organizations", { id: req.scope.org_id });
+      if (!org?.channex_group_id || (property && !property.channex_property_id)) return res.json({ configured: true, channels: [], offered });
+      const query = { "pagination[limit]": 100, "filter[group_id]": org.channex_group_id };
+      if (property) query["filter[property_id]"] = property.channex_property_id;
+      const list = await channex.listChannels(query);
+      const channels = (Array.isArray(list?.data) ? list.data : []).map(publicChannel);
+      return res.json({ configured: true, channels, offered });
+    }),
+
+    setChannelActive: (active) => handle(async (req, res) => {
+      requireConfigured();
+      const found = await channex.getChannel(req.params.channelId);
+      const ch = publicChannel(found?.data);
+      // Only channels on this organisation's own properties.
+      const ours = (await db.findDocs("properties", { org_id: req.scope.org_id })).map((p) => p.channex_property_id).filter(Boolean);
+      if (!ch.id || !ch.property_ids.some((id) => ours.includes(id))) throw new InputError("Channel not found", 404);
+      if (active) await channex.activateChannel(ch.id);
+      else await channex.deactivateChannel(ch.id);
+      return res.json({ ...ch, active });
+    }),
+
+    connectSession: handle(async (req, res) => {
+      requireConfigured();
+      const property = await db.findDoc("properties", { id: Number(req.body?.property_id), org_id: req.scope.org_id });
+      if (!property || property.status === "deleted") throw new InputError("Property not found", 404);
+      if (property.status !== "activated") throw new InputError("Publish the property before connecting channels");
+      let synced = false;
+      if (!property.channex_property_id) {
+        const result = await syncPropertyToChannex(db, channex, req.scope.org_id, property.id);
+        const from = todayStr();
+        for (const r of result.rooms) {
+          await outbox.enqueueAri({ orgId: req.scope.org_id, propertyId: property.id, roomId: r.room_id, from, to: addDays(from, 365), kind: "both" });
+        }
+        // Push the first year of availability and prices now so channels see
+        // real values when the host maps them. A failure stays queued and retries.
+        await outbox.flushProperty(property.id, { force: true }).catch(() => null);
+        synced = true;
+      }
+      const fresh = await db.findDoc("properties", { id: property.id });
+      const tokenRes = await channex.createOneTimeToken({
+        propertyId: fresh.channex_property_id,
+        groupId: fresh.channex_group_id,
+        username: String(req.user.name || req.user.email || `user-${req.user.id}`).slice(0, 80),
+      });
+      const token = tokenRes?.data?.token;
+      if (!token) throw new InputError("Could not open the channel screen. Try again.", 502);
+      const screen = CHANNEX_SCREENS[req.body?.screen] ? req.body.screen : "channels";
+      const params = new URLSearchParams({
+        oauth_session_key: token,
+        app_mode: "headless",
+        redirect_to: CHANNEX_SCREENS[screen],
+        property_id: fresh.channex_property_id,
+        lng: "en",
+      });
+      if (screen === "channels") params.set("available_channels", OFFERED_CHANNELS.join(","));
+      if (screen === "inventory") params.set("read_only_availability", "true");
+      if (screen === "messages") params.set("hide_messages_attach_btn", "true");
+      const appBase = channex.baseUrl.replace(/\/api\/v1$/, "");
+      return res.json({ url: `${appBase}/auth/exchange?${params}`, expires_in: 900, screen, synced });
+    }),
+
+    mapping: handle(async (req, res) => {
+      const property = await db.findDoc("properties", { id: Number(req.query.property_id), org_id: req.scope.org_id });
+      if (!property || property.status === "deleted") throw new InputError("Property not found", 404);
+      const rooms = (await db.findDocs("rooms", { property_id: property.id })).filter((r) => r.status !== "archived").sort((a, b) => a.id - b.id);
+      let channels = [];
+      let channelsError = null;
+      if (channex.configured && property.channex_property_id) {
+        try {
+          const list = await channex.listChannels({ "filter[property_id]": property.channex_property_id, "pagination[limit]": 100 });
+          channels = (Array.isArray(list?.data) ? list.data : []).map(publicChannel);
+        } catch (err) {
+          channelsError = err.message;
+        }
+      }
+      return res.json({
+        configured: channex.configured,
+        property: { id: property.id, title: property.title, status: property.status, connected: Boolean(property.channex_property_id), synced_at: property.channex_synced_at ?? null },
+        channels: channels.map(({ id, code, name, active }) => ({ id, code, name, active })),
+        channels_error: channelsError,
+        rooms: rooms.map((r) => ({
+          id: r.id,
+          name: r.name,
+          units: r.unitCount ?? 1,
+          synced: Boolean(r.channex_room_type_id && r.channex_rate_plan_id),
+          synced_at: r.channex_synced_at ?? null,
+          channels: channels.map((c) => ({
+            channel_id: c.id,
+            mapped: Boolean(r.channex_rate_plan_id && c.mapped_rate_plan_ids.includes(r.channex_rate_plan_id)),
+          })),
+        })),
+      });
+    }),
+
+    syncLog: handle(async (req, res) => {
+      const orgId = req.scope.org_id;
+      const pid = req.query.property_id ? Number(req.query.property_id) : null;
+      const props = new Map((await db.findDocs("properties", { org_id: orgId })).map((p) => [p.id, p]));
+      const rooms = new Map();
+      for (const p of props.values()) for (const r of await db.findDocs("rooms", { property_id: p.id })) rooms.set(r.id, r);
+      const jobs = (await db.findDocs("channex_outbox", { org_id: orgId }))
+        .filter((j) => pid == null || j.property_id === pid)
+        .sort((a, b) => b.id - a.id)
+        .slice(0, 100)
+        .map((j) => ({
+          id: j.id,
+          property: props.get(j.property_id)?.title ?? "",
+          room: rooms.get(j.room_id)?.name ?? "",
+          kind: j.kind,
+          from: j.from,
+          to: j.to,
+          status: j.status,
+          attempts: j.attempts ?? 0,
+          last_error: j.last_error ?? null,
+          next_attempt_at: j.next_attempt_at ?? null,
+          sent_at: j.sent_at ?? null,
+          updated_at: j.updated_at,
+        }));
+      const ours = new Set(
+        [...props.values()].filter((p) => pid == null || p.id === pid).map((p) => p.channex_property_id).filter(Boolean),
+      );
+      const events = (await db.findDocs("channex_inbox", {}))
+        .filter((e) => ours.has(e.channex_property_id))
+        .sort((a, b) => b.id - a.id)
+        .slice(0, 50)
+        .map(({ id, event, status, error, received_at, processed_at }) => ({ id, event, status, error: error ?? null, received_at, processed_at: processed_at ?? null }));
+      const alerts = (await db.findDocs("channex_alerts", { org_id: orgId }))
+        .filter((a) => pid == null || a.property_id === pid)
+        .sort((a, b) => b.id - a.id)
+        .slice(0, 50);
+      const feed = await db.findDoc("channex_state", { name: "booking_feed" });
+      return res.json({ configured: channex.configured, jobs, events, alerts, feed: feed ?? null });
+    }),
+
+    retryJob: handle(async (req, res) => {
+      requireConfigured();
+      const job = await db.findDoc("channex_outbox", { id: Number(req.params.jobId), org_id: req.scope.org_id });
+      if (!job) throw new InputError("Update not found", 404);
+      return res.json(await outbox.retryJob(job.id));
+    }),
+
+    resolveAlert: handle(async (req, res) => {
+      const alert = await db.findDoc("channex_alerts", { id: Number(req.params.alertId), org_id: req.scope.org_id });
+      if (!alert) throw new InputError("Alert not found", 404);
+      const updated = await db.updateDoc("channex_alerts", { id: alert.id }, {
+        status: "resolved",
+        resolved_at: nowIso(),
+        resolved_by: req.user.name || req.user.email || `user ${req.user.id}`,
+      });
+      return res.json(updated);
+    }),
+
     setupWebhook: handle(async (req, res) => {
       requireConfigured();
       const callbackUrl = String(req.body?.callback_url || `${config.apiBaseUrl}/api/public/webhooks/channex`).trim();
@@ -128,7 +385,8 @@ export function createChannexController(db, services = {}) {
       const secret = keyRes?.data?.attributes?.secret ?? null;
       const whRes = await channex.createWebhook({
         callback_url: callbackUrl,
-        event_mask: String(req.body?.event_mask || "booking"),
+        // All events: bookings plus sync errors, unmapped rooms, messages, Airbnb requests.
+        event_mask: String(req.body?.event_mask || "*"),
         is_global: true,
         property_id: null,
         is_active: true,
@@ -163,8 +421,24 @@ export function createChannexController(db, services = {}) {
         } catch {
           return res.status(400).json({ detail: "Invalid JSON payload" });
         }
-        const result = await handleChannexWebhookEvent(db, channex, services, payload, { outbox });
-        return res.json({ ok: true, ...result });
+        // Save first, answer fast, then process. If processing fails, the
+        // booking-feed poll (every minute) still imports the booking.
+        const row = await db.insertDoc("channex_inbox", {
+          event: String(payload?.event || "unknown").slice(0, 60),
+          channex_property_id: payload?.property_id || payload?.payload?.property_id || null,
+          payload,
+          status: "received",
+          received_at: nowIso(),
+        });
+        await setChannexState(db, "webhook", { last_received_at: row.received_at, last_event: row.event });
+        try {
+          const result = await handleChannexWebhookEvent(db, channex, services, payload, { outbox });
+          await db.updateDoc("channex_inbox", { id: row.id }, { status: "processed", processed_at: nowIso(), payload: null });
+          return res.json({ ok: true, ...result });
+        } catch (err) {
+          await db.updateDoc("channex_inbox", { id: row.id }, { status: "error", error: String(err?.message ?? err).slice(0, 300) });
+          return res.json({ ok: true, queued: true });
+        }
       } catch (err) {
         return next(err);
       }

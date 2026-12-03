@@ -15,7 +15,7 @@ import { PropertiesScreen } from "../properties/properties-screen";
 import { ReservationsScreen } from "../reservations/reservations-screen";
 import { ExpensesScreen } from "../expenses/expenses-screen";
 import { InboxScreen } from "../inbox/inbox-screen";
-import { ChannelsScreen } from "../channels/channels-screen";
+import { ChannelsScreen } from "../channels/channel-manager";
 import { SettingsScreen } from "../settings/settings-screen";
 import { BillingScreen } from "../billing/billing-screen";
 import { hostSectionKey, hostSections, HostSection } from "./sections";
@@ -130,6 +130,14 @@ export function HostControlCenter({ initialSection }: { initialSection: string }
   const current = hostSections.find((s) => s.key === section)!;
   const wide = width >= 1000;
   const [drawer, setDrawer] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => setCollapsed(localStorage.getItem("bleiben.sidebar") === "collapsed"), []);
+  const toggleSidebar = () =>
+    setCollapsed((c) => {
+      localStorage.setItem("bleiben.sidebar", c ? "open" : "collapsed");
+      return !c;
+    });
+  const mini = wide && collapsed;
   const name = auth.displayName.trim();
   const initial = name ? name[0].toUpperCase() : null;
 
@@ -183,21 +191,23 @@ export function HostControlCenter({ initialSection }: { initialSection: string }
         key={s.key}
         id={s.key === "settings" ? "open-settings" : undefined}
         className={`side-item${s.key === section ? " active" : ""}`}
+        title={mini ? s.label : undefined}
+        aria-label={s.label}
         onClick={() => {
           setSection(s.key);
           setDrawer(false);
         }}
       >
         <Icon name={s.icon} size={20} fill={s.key === section} />
-        <span>{s.label}</span>
+        <span className="side-label">{s.label}</span>
         {badge > 0 ? <span className="badge">{badge}</span> : null}
       </button>
     );
   };
 
   const sidebar = (
-    <nav className="sidebar" aria-label="Host navigation" onClick={(e) => e.stopPropagation()}>
-      <button onClick={() => router.push("/")} style={{ background: "#f8f7f2", border: "none", padding: "8px 12px", borderRadius: 12, cursor: "pointer", alignSelf: "flex-start" }} aria-label="Bleiben home">
+    <nav className={`sidebar${mini ? " collapsed" : ""}`} aria-label="Host navigation" onClick={(e) => e.stopPropagation()}>
+      <button className="side-brand" onClick={() => router.push("/")} aria-label="Bleiben home" title={mini ? "Bleiben home" : undefined}>
         <BleibenWordmark />
       </button>
       <div className="eyebrow">Workspace</div>
@@ -206,12 +216,12 @@ export function HostControlCenter({ initialSection }: { initialSection: string }
       {hostSections.filter((s) => !s.inNav).map(navItem)}
       <div style={{ height: 18 }} />
       {plan != null ? (
-        <button id="plan-chip" className="side-plan" onClick={() => { setSection("billing"); setDrawer(false); }}>
+        <button id="plan-chip" className="side-plan" title={mini ? `${planLabel(plan)} · Subscription & Billing` : undefined} onClick={() => { setSection("billing"); setDrawer(false); }}>
           <div className="row" style={{ gap: 8 }}>
             <Icon name="workspace_premium" size={18} color={["grace", "expired"].includes(plan.status) ? "#f0a898" : "var(--terra)"} />
-            <span style={{ fontWeight: 600, fontSize: 13.5 }}>{planLabel(plan)}</span>
+            <span className="side-label" style={{ fontWeight: 600, fontSize: 13.5 }}>{planLabel(plan)}</span>
           </div>
-          <div style={{ fontSize: 12, opacity: 0.6, marginTop: 4 }}>Subscription & Billing</div>
+          <div className="side-label" style={{ fontSize: 12, opacity: 0.6, marginTop: 4 }}>Subscription & Billing</div>
         </button>
       ) : null}
     </nav>
@@ -231,7 +241,11 @@ export function HostControlCenter({ initialSection }: { initialSection: string }
             <button className="icon-btn" aria-label="Open navigation" onClick={() => setDrawer(true)}>
               <Icon name="menu" />
             </button>
-          ) : null}
+          ) : (
+            <button className="icon-btn" id="toggle-sidebar" aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title={collapsed ? "Expand sidebar" : "Collapse sidebar"} onClick={toggleSidebar} style={{ marginLeft: -8 }}>
+              <Icon name={collapsed ? "left_panel_open" : "left_panel_close"} />
+            </button>
+          )}
           <div className="grow" style={{ minWidth: 0 }}>
             <div className="row" style={{ gap: 6, fontSize: 13.5 }}>
               <span className="muted">{current.inNav ? "Workspace" : "Manage"}</span>

@@ -489,7 +489,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
             Expanded(
               child: Scrollbar(
                 controller: _hScroll,
-                thumbVisibility: true,
+                thumbVisibility: false,
                 child: SingleChildScrollView(
                   controller: _hScroll,
                   scrollDirection: Axis.horizontal,

@@ -16,6 +16,44 @@ import {
 
 const DEFAULT_SYNC_DAYS = 365;
 const ARI_MIN_INTERVAL_MS = 6_500;
+/** A failed push is retried this many times (1, 2, 4 … 60 min apart), then marked `failed`. */
+export const ARI_MAX_ATTEMPTS = 10;
+/** A job stuck in `sending` longer than this (process died mid-push) is picked up again. */
+const SENDING_STALE_MS = 5 * 60_000;
+
+/** Minutes to wait before retry number `attempts` (1-based). */
+export function retryDelayMinutes(attempts) {
+  return Math.min(60, 2 ** Math.max(0, attempts - 1));
+}
+
+/**
+ * Records a channel alert shown in Channel Manager (Overview + Sync log).
+ * Deduplicated by `key` while the alert is still open.
+ */
+export async function recordChannexAlert(db, { orgId, propertyId = null, kind, title, body = "", key = null }) {
+  if (orgId == null) return null;
+  if (key) {
+    const open = (await db.findDocs("channex_alerts", { org_id: orgId, key })).find((a) => a.status === "open");
+    if (open) return open;
+  }
+  return db.insertDoc("channex_alerts", {
+    org_id: orgId,
+    property_id: propertyId,
+    kind,
+    title: String(title).slice(0, 200),
+    body: String(body).slice(0, 500),
+    key,
+    status: "open",
+    created_at: nowIso(),
+  });
+}
+
+/** Small key/value store for integration health (last feed poll, last webhook). */
+export async function setChannexState(db, name, patch) {
+  const existing = await db.findDoc("channex_state", { name });
+  const doc = { ...patch, updated_at: nowIso() };
+  return existing ? db.updateDoc("channex_state", { id: existing.id }, doc) : db.insertDoc("channex_state", { name, ...doc });
+}
 
 /** Ensures an organization has a Channex Group and returns its UUID. */
 export async function ensureChannexGroup(db, channex, orgId) {
@@ -175,10 +213,20 @@ export function createAriOutbox(db, channex, {
     return job;
   }
 
-  async function runFlushProperty(propertyId) {
-    if (!channex?.configured) return { flushed: 0, task_ids: [] };
-    const jobs = (await db.findDocs("channex_outbox", { property_id: Number(propertyId), status: "pending" }))
+  /** Pending jobs that are due, plus `sending` jobs abandoned by a crashed push. */
+  async function dueJobs(propertyId, { force = false } = {}) {
+    const now = Date.now();
+    const all = await db.findDocs("channex_outbox", propertyId == null ? {} : { property_id: Number(propertyId) });
+    return all
+      .filter((j) =>
+        (j.status === "pending" && (force || !j.next_attempt_at || Date.parse(j.next_attempt_at) <= now)) ||
+        (j.status === "sending" && Date.parse(j.sending_at || 0) < now - SENDING_STALE_MS))
       .sort((a, b) => a.id - b.id);
+  }
+
+  async function runFlushProperty(propertyId, { force = false } = {}) {
+    if (!channex?.configured) return { flushed: 0, task_ids: [] };
+    const jobs = await dueJobs(propertyId, { force });
     if (!jobs.length) return { flushed: 0, task_ids: [] };
 
     const property = await db.findDoc("properties", { id: Number(propertyId) });
@@ -227,6 +275,14 @@ export function createAriOutbox(db, channex, {
 
     if (!activeJobs.length) return { flushed: 0, task_ids: [] };
 
+    // Claim the jobs before calling Channex. A change that arrives during the
+    // call finds no `pending` job for its room and queues a fresh one, so it
+    // is pushed next round instead of being marked sent with stale values.
+    const claimedAt = nowIso();
+    for (const job of activeJobs) {
+      await db.updateDoc("channex_outbox", { id: job.id }, { status: "sending", sending_at: claimedAt, updated_at: claimedAt });
+    }
+
     const taskIds = [];
     try {
       if (availValues.length) {
@@ -251,10 +307,16 @@ export function createAriOutbox(db, channex, {
       return { flushed: activeJobs.length, availability_ranges: availValues.length, restriction_ranges: restrValues.length, task_ids: taskIds };
     } catch (err) {
       const at = nowIso();
+      const message = String(err?.message ?? err).slice(0, 300);
       for (const job of activeJobs) {
+        const attempts = (job.attempts ?? 0) + 1;
+        const giveUp = attempts >= ARI_MAX_ATTEMPTS;
         await db.updateDoc("channex_outbox", { id: job.id }, {
-          attempts: (job.attempts ?? 0) + 1,
-          last_error: String(err?.message ?? err).slice(0, 300),
+          status: giveUp ? "failed" : "pending",
+          attempts,
+          last_error: message,
+          next_attempt_at: giveUp ? null : new Date(Date.now() + retryDelayMinutes(attempts) * 60_000).toISOString(),
+          failed_at: giveUp ? at : null,
           updated_at: at,
         });
       }
@@ -262,10 +324,10 @@ export function createAriOutbox(db, channex, {
     }
   }
 
-  async function flushProperty(propertyId) {
+  async function flushProperty(propertyId, options = {}) {
     const key = Number(propertyId);
     const pending = inFlight.get(key) || Promise.resolve();
-    const run = pending.catch(() => {}).then(() => runFlushProperty(key));
+    const run = pending.catch(() => {}).then(() => runFlushProperty(key, options));
     inFlight.set(key, run);
     try {
       return await run;
@@ -275,14 +337,30 @@ export function createAriOutbox(db, channex, {
   }
 
   async function flushAll() {
-    const pending = await db.findDocs("channex_outbox", { status: "pending" });
-    const propIds = [...new Set(pending.map((j) => j.property_id))];
+    const due = await dueJobs(null);
+    const propIds = [...new Set(due.map((j) => j.property_id))];
     const results = [];
-    for (const pid of propIds) results.push({ property_id: pid, ...(await flushProperty(pid)) });
+    for (const pid of propIds) {
+      try {
+        results.push({ property_id: pid, ...(await flushProperty(pid)) });
+      } catch (err) {
+        results.push({ property_id: pid, error: String(err?.message ?? err) });
+      }
+    }
     return results;
   }
 
-  return { enqueueAri, flushProperty, flushAll };
+  /** Puts a failed (or waiting) job back in the queue and pushes its property now. */
+  async function retryJob(jobId) {
+    const job = await db.findDoc("channex_outbox", { id: Number(jobId) });
+    if (!job) return null;
+    if (job.status === "sent" || job.status === "skipped") return { job, flushed: 0 };
+    await db.updateDoc("channex_outbox", { id: job.id }, { status: "pending", next_attempt_at: null, failed_at: null, updated_at: nowIso() });
+    const result = await flushProperty(job.property_id, { force: true });
+    return { job: await db.findDoc("channex_outbox", { id: job.id }), ...result };
+  }
+
+  return { enqueueAri, flushProperty, flushAll, retryJob };
 }
 
 /**
@@ -321,15 +399,28 @@ export async function processBookingRevision(db, services, revision, { outbox } 
   for (const rr of revRooms) {
     const mappedRoom = rr.room_type_id ? roomByChannexId.get(rr.room_type_id) : null;
     if (!mappedRoom && attrs.status !== "cancelled" && !rr.is_cancelled) {
-      await notify(db, services, {
+      const alertKey = `unmapped:${revId}`;
+      const already = (await db.findDocs("channex_alerts", { org_id: property.org_id, key: alertKey })).length > 0;
+      await recordChannexAlert(db, {
         orgId: property.org_id,
-        kind: "sync_error",
-        guest: false,
-        extra: {
-          title: `Unmapped ${otaLabel} room`,
-          body: `Reservation ${attrs.ota_reservation_code || uniqueId} references unmapped Channex room ${rr.room_type_id || "(missing)"}.`,
-        },
+        propertyId: property.id,
+        kind: "unmapped_room",
+        title: `${otaLabel} booking for a room that isn't mapped`,
+        body: `Reservation ${attrs.ota_reservation_code || uniqueId} (${attrs.arrival_date} → ${attrs.departure_date}) is waiting. Map the room and it imports automatically.`,
+        key: alertKey,
       });
+      // Notify once per revision, not on every feed poll.
+      if (!already) {
+        await notify(db, services, {
+          orgId: property.org_id,
+          kind: "sync_error",
+          guest: false,
+          extra: {
+            title: `Unmapped ${otaLabel} room`,
+            body: `Reservation ${attrs.ota_reservation_code || uniqueId} references a room that isn't mapped yet.`,
+          },
+        });
+      }
       return { ok: false, ack: false, reason: "unmapped_room", room_type_id: rr.room_type_id ?? null };
     }
     if (mappedRoom) lockKeys.add(`room:${mappedRoom.id}`);
@@ -519,10 +610,31 @@ export async function handleChannexWebhookEvent(db, channex, services, body, { o
     return { handled: true, event, ...result };
   }
 
-  if (["sync_error", "booking_unmapped_room", "booking_unmapped_rate"].includes(event)) {
+  if (["sync_error", "sync_warning", "rate_error", "booking_unmapped_room", "booking_unmapped_rate", "non_acked_booking"].includes(event)) {
     const channexPropId = body?.property_id || payload.property_id;
     const property = channexPropId ? await db.findDoc("properties", { channex_property_id: channexPropId }) : null;
     if (property) {
+      const labels = {
+        sync_error: "A channel rejected an update",
+        sync_warning: "A channel reported a warning",
+        rate_error: "A channel rejected a price",
+        booking_unmapped_room: "Booking for an unmapped room",
+        booking_unmapped_rate: "Booking for an unmapped rate",
+        non_acked_booking: "A booking is waiting to be imported",
+      };
+      await recordChannexAlert(db, {
+        orgId: property.org_id,
+        propertyId: property.id,
+        kind: event,
+        title: `${labels[event]} · ${property.title || "Property"}`,
+        body: String(payload.error || payload.message || payload.booking_id || payload.ota_reservation_code || "").slice(0, 500),
+        key: `${event}:${payload.booking_id || payload.id || body?.timestamp || nowIso()}`,
+      });
+      if (event === "non_acked_booking" && channex?.configured) {
+        await pullAndAckBookingRevisions(db, channex, services, { outbox, propertyId: channexPropId }).catch(() => null);
+      }
+    }
+    if (property && event !== "sync_warning") {
       await notify(db, services, {
         orgId: property.org_id,
         kind: "sync_error",
@@ -539,3 +651,26 @@ export async function handleChannexWebhookEvent(db, channex, services, body, { o
   return { handled: true, event, ignored: true };
 }
 
+
+/**
+ * Backup for lost webhooks: pulls every unacknowledged booking revision from
+ * the Channex feed (oldest first) and records the outcome for Sync log.
+ */
+export async function pollBookingFeed(db, channex, services, { outbox } = {}) {
+  if (!channex?.configured) return { skipped: true };
+  try {
+    const result = await pullAndAckBookingRevisions(db, channex, services, { outbox });
+    await setChannexState(db, "booking_feed", {
+      last_poll_at: nowIso(),
+      ok: true,
+      last_error: null,
+      fetched: result.fetched,
+      acked: result.acked,
+      waiting: result.fetched - result.acked,
+    });
+    return result;
+  } catch (err) {
+    await setChannexState(db, "booking_feed", { last_poll_at: nowIso(), ok: false, last_error: String(err?.message ?? err).slice(0, 300) });
+    throw err;
+  }
+}
