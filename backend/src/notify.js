@@ -19,6 +19,9 @@ export const NOTIFICATION_KINDS = {
   hold_expired: "Hold expired",
   sync_conflict: "Calendar conflict",
   sync_error: "Calendar sync failed",
+  channel_request: "Booking request from a channel",
+  channel_message: "Guest message from a channel",
+  channel_review: "New guest review",
   subscription: "Subscription",
 };
 

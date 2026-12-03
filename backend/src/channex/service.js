@@ -625,15 +625,15 @@ export async function handleChannexWebhookEvent(db, channex, services, body, { o
   if (["sync_error", "sync_warning", "rate_error", "booking_unmapped_room", "booking_unmapped_rate", "non_acked_booking"].includes(event)) {
     const channexPropId = body?.property_id || payload.property_id;
     const property = channexPropId ? await db.findDoc("properties", { channex_property_id: channexPropId }) : null;
+    const labels = {
+      sync_error: "A channel rejected an update",
+      sync_warning: "A channel reported a warning",
+      rate_error: "A channel rejected a price",
+      booking_unmapped_room: "Booking for an unmapped room",
+      booking_unmapped_rate: "Booking for an unmapped rate",
+      non_acked_booking: "A booking is waiting to be imported",
+    };
     if (property) {
-      const labels = {
-        sync_error: "A channel rejected an update",
-        sync_warning: "A channel reported a warning",
-        rate_error: "A channel rejected a price",
-        booking_unmapped_room: "Booking for an unmapped room",
-        booking_unmapped_rate: "Booking for an unmapped rate",
-        non_acked_booking: "A booking is waiting to be imported",
-      };
       await recordChannexAlert(db, {
         orgId: property.org_id,
         propertyId: property.id,
@@ -652,12 +652,41 @@ export async function handleChannexWebhookEvent(db, channex, services, body, { o
         kind: "sync_error",
         guest: false,
         extra: {
-          title: `Channex alert · ${property.title || "Property"}`,
-          body: `${event}: ${payload.error || payload.message || payload.booking_id || "Check Channex channel mapping"}`,
+          title: `Channel alert · ${property.title || "Property"}`,
+          body: `${labels[event]}: ${payload.error || payload.message || payload.booking_id || "check the room matches in Channel Manager"}`,
         },
       });
     }
     return { handled: true, event, alerted: Boolean(property) };
+  }
+
+  // Airbnb requests, guest messages and reviews: tell the host; the data itself
+  // is read live from the channel API when they open Channel Manager.
+  const hostEvents = {
+    reservation_request: { kind: "channel_request", title: "New booking request" },
+    inquiry: { kind: "channel_request", title: "New inquiry" },
+    alteration_request: { kind: "channel_request", title: "Guest asked to change a booking" },
+    message: { kind: "channel_message", title: "New guest message" },
+    review: { kind: "channel_review", title: "New guest review" },
+  };
+  if (hostEvents[event]) {
+    const channexPropId = body?.property_id || payload.property_id;
+    const property = channexPropId ? await db.findDoc("properties", { channex_property_id: channexPropId }) : null;
+    if (!property) return { handled: true, event, ignored: true, reason: "unknown_property" };
+    const { kind, title } = hostEvents[event];
+    const d = payload.booking_details ?? payload.bms ?? {};
+    const guestName = d.guest_name || [d.customer?.name, d.customer?.surname].filter(Boolean).join(" ") || payload.reviewer_name || "";
+    const dates = d.checkin_date || d.arrival_date ? ` · ${d.checkin_date || d.arrival_date} → ${d.checkout_date || d.departure_date}` : "";
+    const text =
+      event === "message"
+        ? String(payload.message ?? "").slice(0, 200)
+        : event === "review"
+          ? `${guestName || "A guest"} left a review${payload.overall_score != null ? ` (${payload.overall_score}/10)` : ""}`
+          : `${guestName || "A guest"}${dates}`;
+    if (event !== "message" || payload.sender === "guest") {
+      await notify(db, services, { orgId: property.org_id, kind, guest: false, extra: { title: `${title} · ${property.title || "Property"}`, body: text } });
+    }
+    return { handled: true, event, notified: event !== "message" || payload.sender === "guest" };
   }
 
   return { handled: true, event, ignored: true };
