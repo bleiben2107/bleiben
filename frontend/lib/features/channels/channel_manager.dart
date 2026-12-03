@@ -14,7 +14,7 @@ import 'channels_screen.dart';
 
 const _base = '/api/channels/channex';
 
-enum CmTab { overview, channels, mapping, rooms, inventory, rules, content, bookings, messages, reviews, analytics, sync, ical }
+enum CmTab { overview, channels, mapping, rooms, inventory, rules, content, bookings, messages, reviews, analytics, sync, alerts, ical }
 
 class _TabDef {
   const _TabDef(this.tab, this.label, this.icon);
@@ -44,6 +44,7 @@ const _groups = <(String, List<_TabDef>)>[
   ('Health', [
     _TabDef(CmTab.analytics, 'Analytics', Icons.insights_outlined),
     _TabDef(CmTab.sync, 'Sync log', Icons.sync_alt),
+    _TabDef(CmTab.alerts, 'Alerts', Icons.notifications_active_outlined),
     _TabDef(CmTab.ical, 'iCal links', Icons.link),
   ]),
 ];
@@ -166,7 +167,7 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
     final wide = MediaQuery.sizeOf(context).width >= 980;
     final props = _properties;
     final property = props?.cast<Map?>().firstWhere((p) => p?['id'] == _propertyId, orElse: () => null);
-    final needsProperty = !{CmTab.overview, CmTab.sync, CmTab.ical, CmTab.analytics}.contains(_tab);
+    final needsProperty = !{CmTab.overview, CmTab.sync, CmTab.ical, CmTab.analytics, CmTab.alerts}.contains(_tab);
 
     Widget body;
     if (_tab == CmTab.ical) {
@@ -187,6 +188,7 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
         CmTab.content => _Content(key: key, api: widget.api, property: property!, canWrite: _canWrite, onConnect: () => setState(() => _tab = CmTab.channels)),
         CmTab.bookings => _ChannelBookings(key: key, api: widget.api, property: property!, canWrite: _canWrite),
         CmTab.messages => _Messages(key: key, api: widget.api, property: property!, canWrite: _canWrite),
+        CmTab.alerts => _Alerts(key: key, api: widget.api, canWrite: _canWrite),
         CmTab.analytics => _Analytics(key: key, api: widget.api, properties: props),
         CmTab.reviews => _Reviews(key: key, api: widget.api, property: property!, canWrite: _canWrite),
         _ => _SyncLog(key: key, api: widget.api, canWrite: _canWrite),
@@ -304,6 +306,128 @@ mixin _Loader<T extends StatefulWidget> on State<T> {
     }
     if (data == null) return const Center(child: CircularProgressIndicator());
     return null;
+  }
+}
+
+// ── Alerts ──────────────────────────────────────────────────────────────────
+String _hourLabel(int h) => '${h == 0 ? 12 : h > 12 ? h - 12 : h}:00 ${h < 12 ? 'am' : 'pm'}';
+
+class _Alerts extends StatefulWidget {
+  const _Alerts({super.key, required this.api, required this.canWrite});
+  final ApiClient api;
+  final bool canWrite;
+
+  @override
+  State<_Alerts> createState() => _AlertsState();
+}
+
+class _AlertsState extends State<_Alerts> with _Loader {
+  bool _saving = false;
+
+  @override
+  Future fetch() => widget.api.get('$_base/alert-settings');
+
+  Future<void> _save(Map<String, dynamic> body) async {
+    setState(() => _saving = true);
+    try {
+      await widget.api.patch('$_base/alert-settings', body);
+      await load();
+      if (mounted) showSnack(context, 'Saved');
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _preview() async {
+    try {
+      final d = (await widget.api.get('$_base/digest-preview')) as Map;
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('${d['title']}'),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SelectableText('${d['body']}', key: const Key('cm-digest-preview'), style: AppFonts.sans(height: 1.6)),
+              if (d['quiet'] == true) ...[
+                const SizedBox(height: 10),
+                Text('Nothing happened, so with "Skip quiet days" on this one wouldn\'t be sent.', style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+              ],
+            ]),
+          ),
+          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close'))],
+        ),
+      );
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    final d = data!;
+    final kinds = (d['kinds'] as List).cast<Map>();
+    final digestOn = kinds.firstWhere((k) => k['key'] == 'channel_digest', orElse: () => const {})['on'] != false;
+    final off = !widget.canWrite || _saving;
+    Widget tile(String title, bool value, ValueChanged<bool>? onChanged, {String? subtitle}) => SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(title, style: AppFonts.sans(fontSize: 14.5)),
+          subtitle: subtitle == null ? null : Text(subtitle, style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
+          value: value,
+          onChanged: off ? null : onChanged,
+        );
+    Widget card(String title, List<Widget> children) => Container(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+          decoration: _cardBox(),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(title, style: AppFonts.sans(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            ...children,
+          ]),
+        );
+    final alerts = card('Tell me when', [
+      Text('Alerts appear in Notifications and are emailed to owners and managers.', style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+      for (final k in kinds.where((k) => k['key'] != 'channel_digest'))
+        tile('${k['label']}', k['on'] != false, (v) => _save({'kinds': {k['key']: v}})),
+      const Divider(),
+      tile('Email these alerts', d['owner_email'] != false, (v) => _save({'owner_email': v}), subtitle: 'Off: they still appear in Notifications.'),
+    ]);
+    final digest = card('Daily summary', [
+      tile('Send a daily channel summary', digestOn, (v) => _save({'kinds': {'channel_digest': v}}),
+          subtitle: "New, changed and cancelled channel bookings, today's arrivals, and anything that needs attention."),
+      const SizedBox(height: 8),
+      SizedBox(
+        width: 220,
+        child: DropdownButtonFormField<int>(
+          key: const Key('cm-digest-hour'),
+          initialValue: (d['digest_hour'] as num).toInt(),
+          decoration: const InputDecoration(labelText: 'Send at (India time)'),
+          items: [for (var h = 0; h < 24; h++) DropdownMenuItem(value: h, child: Text(_hourLabel(h)))],
+          onChanged: off || !digestOn ? null : (v) => _save({'digest_hour': v}),
+        ),
+      ),
+      const SizedBox(height: 4),
+      tile('Skip quiet days', d['digest_skip_quiet'] != false, digestOn ? (v) => _save({'digest_skip_quiet': v}) : null, subtitle: "Don't send it when nothing happened."),
+      const SizedBox(height: 8),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: SizedBox(
+          width: 240,
+          child: OutlinedButton.icon(key: const Key('cm-digest-preview-btn'), onPressed: _preview, icon: const Icon(Icons.visibility_outlined, size: 18), label: const Text("Preview today's summary")),
+        ),
+      ),
+    ]);
+    return ListView(key: const Key('cm-alerts'), padding: const EdgeInsets.only(top: 8, bottom: 24), children: [
+      LayoutBuilder(builder: (context, c) {
+        return c.maxWidth >= 760
+            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: alerts), const SizedBox(width: 12), Expanded(child: digest)])
+            : Column(children: [alerts, const SizedBox(height: 12), digest]);
+      }),
+    ]);
   }
 }
 

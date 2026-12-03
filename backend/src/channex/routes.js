@@ -30,6 +30,9 @@ export function channexRouter(db, services = {}) {
   router.post("/properties/:propertyId/full-sync", ctrl.fullSync);
   router.get("/bookings", ctrl.channelBookings);
   router.get("/analytics", ctrl.analytics);
+  router.get("/alert-settings", ctrl.alertSettings);
+  router.patch("/alert-settings", ctrl.saveAlertSettings);
+  router.get("/digest-preview", ctrl.digestPreview);
   router.get("/requests", ctrl.listRequests);
   router.post("/requests/:eventId/resolve", ctrl.resolveRequest);
   router.get("/threads", ctrl.listThreads);

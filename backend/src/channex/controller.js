@@ -18,6 +18,7 @@ import {
   reconcileProperty,
   removeRule,
 } from "./manage.js";
+import { CHANNEL_ALERT_KINDS, buildChannelDigest, channelAlertPrefs } from "./alerts.js";
 import { computeChannelAnalytics } from "./analytics.js";
 import { verifyChannexHmac } from "./model.js";
 import {
@@ -138,7 +139,7 @@ function publicReview(rv) {
 export function createChannexController(db, services = {}) {
   const fetchImpl = services.fetch ?? fetch;
   const channex = services.channex ?? createChannexClient({ fetchImpl });
-  const outbox = services.channexOutbox ?? createAriOutbox(db, channex, services.channexOutboxOptions);
+  const outbox = services.channexOutbox ?? createAriOutbox(db, channex, { services, ...services.channexOutboxOptions });
 
   const handle = (fn) => async (req, res, next) => {
     try {
@@ -551,6 +552,35 @@ export function createChannexController(db, services = {}) {
     }),
 
     // ── Bookings: channel bookings with their change history ────────────────
+    alertSettings: handle(async (req, res) => {
+      return res.json(await channelAlertPrefs(db, req.scope.org_id));
+    }),
+
+    saveAlertSettings: handle(async (req, res) => {
+      const b = req.body ?? {};
+      const orgId = req.scope.org_id;
+      let s = await db.findDoc("org_settings", { org_id: orgId });
+      if (!s) s = await db.insertDoc("org_settings", { org_id: orgId, profile: {}, preferences: {}, notifications: {}, created_at: nowIso() });
+      const n = { ...(s.notifications ?? {}) };
+      n.events = { ...(n.events ?? {}) };
+      n.channel = { ...(n.channel ?? {}) };
+      if (b.digest_hour !== undefined) {
+        const h = Number(b.digest_hour);
+        if (!Number.isInteger(h) || h < 0 || h > 23) throw new InputError("Pick an hour between 0 and 23");
+        n.channel.digest_hour = h;
+      }
+      if (typeof b.digest_skip_quiet === "boolean") n.channel.digest_skip_quiet = b.digest_skip_quiet;
+      if (typeof b.owner_email === "boolean") n.owner_email = b.owner_email;
+      const allowed = new Set(CHANNEL_ALERT_KINDS.map(([k]) => k));
+      for (const [k, v] of Object.entries(b.kinds ?? {})) if (allowed.has(k) && typeof v === "boolean") n.events[k] = v;
+      await db.updateDoc("org_settings", { id: s.id }, { notifications: n, updated_at: nowIso() });
+      return res.json(await channelAlertPrefs(db, orgId));
+    }),
+
+    digestPreview: handle(async (req, res) => {
+      return res.json(await buildChannelDigest(db, req.scope.org_id));
+    }),
+
     analytics: handle(async (req, res) => {
       const orgId = req.scope.org_id;
       const iso = /^\d{4}-\d{2}-\d{2}$/;
@@ -873,7 +903,7 @@ export function createChannexController(db, services = {}) {
       requireConfigured();
       const property = await connectedProperty(req, req.body?.property_id);
       if (!property.channex_property_id) throw new InputError("Connect this property to a channel first", 409);
-      const doc = await reconcileProperty(db, channex, property);
+      const doc = await reconcileProperty(db, channex, property, { services });
       return res.json({ result: publicReconcile(doc) });
     }),
 

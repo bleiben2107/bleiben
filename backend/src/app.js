@@ -35,7 +35,7 @@ export function createApp(db, services = {}) {
   const mailer = services.mailer ?? createMailer();
   const sms = services.sms ?? createSmsSender();
   const channex = services.channex ?? createChannexClient({ fetchImpl: services.fetch ?? fetch });
-  const channexOutbox = services.channexOutbox ?? createAriOutbox(db, channex, services.channexOutboxOptions);
+  const channexOutbox = services.channexOutbox ?? createAriOutbox(db, channex, { services: { mailer, sms }, ...services.channexOutboxOptions });
   // Shared with modules that send notifications / call gateways (tests inject fakes).
   const svc = { mailer, sms, fetch: services.fetch, channex, channexOutbox, channexWebhookSecret: services.channexWebhookSecret };
 

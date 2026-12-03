@@ -49,6 +49,28 @@ export async function recordChannexAlert(db, { orgId, propertyId = null, kind, t
   });
 }
 
+/** Records the alert; notifies only when it is newly opened (not on repeats). */
+export async function raiseChannelAlert(db, services, alert, notifyKind) {
+  if (alert.orgId == null) return null;
+  let isNew = true;
+  if (alert.key) {
+    isNew = !(await db.findDocs("channex_alerts", { org_id: alert.orgId, key: alert.key })).some((a) => a.status === "open");
+  }
+  const doc = await recordChannexAlert(db, alert);
+  if (isNew && notifyKind) {
+    await notify(db, services, { orgId: alert.orgId, kind: notifyKind, guest: false, extra: { title: alert.title, body: alert.body ?? "", property_id: alert.propertyId ?? null } });
+  }
+  return doc;
+}
+
+/** Closes open alerts with this key (e.g. once a later update goes through). */
+export async function resolveChannelAlert(db, orgId, key) {
+  const at = nowIso();
+  for (const a of await db.findDocs("channex_alerts", { org_id: orgId, key })) {
+    if (a.status === "open") await db.updateDoc("channex_alerts", { id: a.id }, { status: "resolved", resolved_at: at, resolved_by: "auto" });
+  }
+}
+
 /** Small key/value store for integration health (last feed poll, last webhook). */
 export async function setChannexState(db, name, patch) {
   const existing = await db.findDoc("channex_state", { name });
@@ -147,6 +169,7 @@ export function createAriOutbox(db, channex, {
   debounceMs = config.channex.ariDebounceMs,
   maxWaitMs = config.channex.ariMaxWaitMs,
   minIntervalMs = ARI_MIN_INTERVAL_MS,
+  services = {},
 } = {}) {
   const timers = new Map();
   const firstChangeAt = new Map();
@@ -324,6 +347,7 @@ export function createAriOutbox(db, channex, {
           updated_at: at,
         });
       }
+      await resolveChannelAlert(db, property.org_id, `sync_failed:${property.id}`);
       return { flushed: activeJobs.length, availability_ranges: availValues.length, restriction_ranges: restrValues.length, task_ids: taskIds };
     } catch (err) {
       const at = nowIso();
@@ -339,6 +363,16 @@ export function createAriOutbox(db, channex, {
           failed_at: giveUp ? at : null,
           updated_at: at,
         });
+      }
+      if (activeJobs.some((j) => (j.attempts ?? 0) + 1 >= ARI_MAX_ATTEMPTS)) {
+        await raiseChannelAlert(db, services, {
+          orgId: property.org_id,
+          propertyId: property.id,
+          kind: "sync_failed",
+          title: `Updates to channels failed · ${property.title || "Property"}`,
+          body: `Prices or availability didn't reach your channels after several tries (${message}). Retry from Channel Manager → Sync log.`,
+          key: `sync_failed:${property.id}`,
+        }, "channel_sync_failed").catch(() => null);
       }
       throw err;
     }

@@ -9,6 +9,7 @@ import { createMailer, createSmsSender } from "./messaging.js";
 import { createChannexClient } from "./channex/client.js";
 import { reconcileDueProperties } from "./channex/manage.js";
 import { createAriOutbox, pollBookingFeed } from "./channex/service.js";
+import { sendChannelDigests } from "./channex/alerts.js";
 
 let db;
 if (config.mongodbUri) {
@@ -26,7 +27,8 @@ if (config.mongodbUri) {
   db = createDb();
 }
 const channex = createChannexClient();
-const channexOutbox = createAriOutbox(db, channex);
+const alertServices = { mailer: createMailer(), sms: createSmsSender() };
+const channexOutbox = createAriOutbox(db, channex, { services: alertServices });
 const app = createApp(db, { channex, channexOutbox });
 
 // Release 15-minute booking holds that were never paid (MVP plan §2).
@@ -63,13 +65,18 @@ setInterval(async () => {
   if (reconciling) return;
   reconciling = true;
   try {
-    await reconcileDueProperties(db, channex);
+    await reconcileDueProperties(db, channex, { services: alertServices });
   } catch (err) {
     console.error("[channex-reconcile]", err.message);
   } finally {
     reconciling = false;
   }
 }, 60 * 60_000).unref();
+
+// Daily channel summary, at each organisation's chosen hour (checked every 15 min).
+setInterval(() => {
+  sendChannelDigests(db, alertServices).catch((err) => console.error("[channel-digest]", err.message));
+}, 15 * 60_000).unref();
 
 // iCal calendar sync (each connection every 30 min, backoff on errors) and
 // subscription reminders (trial/plan ending, read-only grace).

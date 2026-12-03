@@ -23,6 +23,9 @@ export const NOTIFICATION_KINDS = {
   channel_message: "Guest message from a channel",
   channel_review: "New guest review",
   subscription: "Subscription",
+  channel_sync_failed: "Updates to channels failed",
+  channel_mismatch: "Channels differ from Bleiben",
+  channel_digest: "Daily channel summary",
 };
 
 /** Defaults: everything on. Orgs override in Settings → Notifications. */
