@@ -1,6 +1,22 @@
 import { InputError, addDays, nowIso, roomBasePrice, roomNights, todayStr, toDate } from "../bookings/core.js";
 import { config } from "../config.js";
 import { ChannexError, createChannexClient } from "./client.js";
+import {
+  CONTENT_SECTIONS,
+  PHOTO_LIMIT,
+  buildPolicy,
+  cleanRule,
+  cleanTaxes,
+  facilityOptions,
+  matchAmenities,
+  orderedPhotos,
+  publicReconcile,
+  publicRule,
+  pushContent,
+  pushRule,
+  reconcileProperty,
+  removeRule,
+} from "./manage.js";
 import { verifyChannexHmac } from "./model.js";
 import {
   createAriOutbox,
@@ -675,6 +691,143 @@ export function createChannexController(db, services = {}) {
         is_reviewee_recommended: body.recommend !== false,
       });
       return res.json({ sent: true });
+    }),
+
+    // ── Rules: per-channel prices, stricter stays, close-outs and caps ───────
+    listRules: handle(async (req, res) => {
+      const property = await connectedProperty(req, req.query.property_id);
+      const rooms = (await db.findDocs("rooms", { property_id: property.id })).filter((r) => r.status !== "archived").sort((a, b) => a.id - b.id);
+      const rules = (await db.findDocs("channel_rules", { property_id: property.id })).sort((a, b) => a.id - b.id);
+      let channels = [];
+      if (channex.configured && property.channex_property_id) {
+        const list = await channex.listChannels({ "pagination[limit]": 100, "filter[property_id]": property.channex_property_id });
+        channels = (Array.isArray(list?.data) ? list.data : []).map(publicChannel).map((c) => ({ id: c.id, code: c.code, name: c.name, active: c.active }));
+      }
+      return res.json({
+        configured: channex.configured,
+        connected: Boolean(property.channex_property_id),
+        channels,
+        rooms: rooms.map((r) => ({ id: r.id, name: r.name, synced: Boolean(r.channex_room_type_id && r.channex_rate_plan_id) })),
+        rules: rules.map((r) => publicRule(r, rooms)),
+      });
+    }),
+
+    saveRule: handle(async (req, res) => {
+      requireConfigured();
+      const existing = req.params.ruleId ? await db.findDoc("channel_rules", { id: Number(req.params.ruleId), org_id: req.scope.org_id }) : null;
+      if (req.params.ruleId && !existing) throw new InputError("Rule not found", 404);
+      const property = await connectedProperty(req, existing?.property_id ?? req.body?.property_id);
+      if (!property.channex_property_id) throw new InputError("Connect this property to a channel first", 409);
+      const body = req.body ?? {};
+      const clean = cleanRule(existing ? { ...body, kind: existing.kind } : body, existing ?? {});
+      const allRooms = (await db.findDocs("rooms", { property_id: property.id })).filter((r) => r.status !== "archived");
+      const rawRooms = body.room_ids ?? existing?.room_ids ?? [];
+      const roomIds = Array.isArray(rawRooms) ? rawRooms.map(Number) : [];
+      if (roomIds.some((id) => !allRooms.some((r) => r.id === id))) throw new InputError("Pick rooms from this property");
+      const channelId = String(body.channel_id ?? existing?.channel_id ?? "");
+      const list = await channex.listChannels({ "pagination[limit]": 100, "filter[property_id]": property.channex_property_id });
+      const channel = (Array.isArray(list?.data) ? list.data : []).map(publicChannel).find((c) => c.id === channelId);
+      if (!channel) throw new InputError("Pick a connected channel");
+      if (clean.kind === "channel_plan") {
+        const dup = (await db.findDocs("channel_rules", { property_id: property.id, kind: "channel_plan" })).find((r) => r.channel_id === channel.id && r.id !== existing?.id);
+        if (dup) throw new InputError(`${channel.name} already has a price rule. Edit that one instead.`, 409);
+      }
+      const now = nowIso();
+      const fields = { ...clean, room_ids: clean.kind === "channel_plan" ? [] : roomIds, channel_id: channel.id, channel_code: channel.code, channel_name: channel.name, updated_at: now };
+      let rule = existing
+        ? await db.updateDoc("channel_rules", { id: existing.id }, fields)
+        : await db.insertDoc("channel_rules", { org_id: req.scope.org_id, property_id: property.id, status: "pending", created_at: now, ...fields });
+      const rooms = allRooms.filter((r) => !rule.room_ids?.length || rule.room_ids.includes(r.id));
+      try {
+        const pushed = await pushRule(channex, rule, property, rooms);
+        rule = await db.updateDoc("channel_rules", { id: rule.id }, { ...pushed, status: "sent", error: null, sent_at: nowIso() });
+      } catch (err) {
+        rule = await db.updateDoc("channel_rules", { id: rule.id }, { status: "failed", error: String(err.message || err).slice(0, 300) });
+      }
+      return res.status(existing ? 200 : 201).json(publicRule(rule, allRooms));
+    }),
+
+    deleteRule: handle(async (req, res) => {
+      const rule = await db.findDoc("channel_rules", { id: Number(req.params.ruleId), org_id: req.scope.org_id });
+      if (!rule) throw new InputError("Rule not found", 404);
+      if (channex.configured) await removeRule(channex, rule);
+      await db.deleteDocs("channel_rules", { id: rule.id });
+      return res.json({ deleted: true });
+    }),
+
+    // ── Content: what channels show on the listing ──────────────────────────
+    content: handle(async (req, res) => {
+      const property = await connectedProperty(req, req.query.property_id);
+      const status = property.channex_content ?? {};
+      let amenities = { matched: [], unmatched: property.amenities ?? [] };
+      let facilitiesError = null;
+      if (channex.configured) {
+        try {
+          amenities = matchAmenities(property.amenities, await facilityOptions(channex));
+        } catch (err) {
+          facilitiesError = err.message;
+        }
+      }
+      return res.json({
+        configured: channex.configured,
+        connected: Boolean(property.channex_property_id),
+        photos: { items: orderedPhotos(property), total: (property.photos ?? []).length, limit: PHOTO_LIMIT, status: status.photos ?? null },
+        amenities: { ...amenities, error: facilitiesError, status: status.amenities ?? null },
+        policy: { values: buildPolicy(property), status: status.policy ?? null },
+        taxes: { items: (property.channel_taxes ?? []).map(({ channex_tax_id: _id, ...t }) => t), currency: (property.currency || "INR").toUpperCase(), status: status.taxes ?? null },
+      });
+    }),
+
+    saveTaxes: handle(async (req, res) => {
+      const property = await connectedProperty(req, req.body?.property_id);
+      const prev = property.channel_taxes ?? [];
+      const taxes = cleanTaxes(req.body?.taxes).map((t, i) => ({ ...t, channex_tax_id: prev[i]?.channex_tax_id ?? null }));
+      const known = new Set([...(property.channex_tax_ids ?? []), ...prev.map((t) => t.channex_tax_id).filter(Boolean)]);
+      await db.updateDoc("properties", { id: property.id }, { channel_taxes: taxes, channex_tax_ids: [...known] });
+      return res.json({ taxes: taxes.map(({ channex_tax_id: _id, ...t }) => t) });
+    }),
+
+    pushContent: handle(async (req, res) => {
+      requireConfigured();
+      const property = await connectedProperty(req, req.body?.property_id);
+      if (!property.channex_property_id) throw new InputError("Connect this property to a channel first", 409);
+      const asked = Array.isArray(req.body?.sections) ? req.body.sections.filter((s) => CONTENT_SECTIONS.includes(s)) : CONTENT_SECTIONS;
+      if (!asked.length) throw new InputError("Pick what to send");
+      const results = await pushContent(db, channex, property, asked);
+      return res.json({ results });
+    }),
+
+    // ── Reconciliation: do channels hold what Bleiben holds? ────────────────
+    getReconcile: handle(async (req, res) => {
+      const property = await connectedProperty(req, req.query.property_id);
+      const doc = await db.findDoc("channex_reconcile", { property_id: property.id });
+      return res.json({ configured: channex.configured, connected: Boolean(property.channex_property_id), result: publicReconcile(doc) });
+    }),
+
+    runReconcile: handle(async (req, res) => {
+      requireConfigured();
+      const property = await connectedProperty(req, req.body?.property_id);
+      if (!property.channex_property_id) throw new InputError("Connect this property to a channel first", 409);
+      const doc = await reconcileProperty(db, channex, property);
+      return res.json({ result: publicReconcile(doc) });
+    }),
+
+    fixReconcile: handle(async (req, res) => {
+      requireConfigured();
+      const property = await connectedProperty(req, req.body?.property_id);
+      const doc = await db.findDoc("channex_reconcile", { property_id: property.id });
+      const rooms = (doc?.rooms ?? []).filter((r) => r.mismatched_nights > 0);
+      if (!rooms.length) throw new InputError("Nothing to fix. Run the check again first.", 409);
+      for (const r of rooms) {
+        await outbox.enqueueAri({ orgId: req.scope.org_id, propertyId: property.id, roomId: r.room_id, from: r.from, to: addDays(r.to, 1), kind: "both" });
+      }
+      const result = await outbox.flushProperty(property.id, { force: true });
+      const fixedAt = nowIso();
+      await db.updateDoc("channex_reconcile", { id: doc.id }, { fixed_at: fixedAt });
+      for (const a of await db.findDocs("channex_alerts", { org_id: req.scope.org_id, key: `reconcile:${property.id}` })) {
+        if (a.status === "open") await db.updateDoc("channex_alerts", { id: a.id }, { status: "resolved", resolved_at: fixedAt });
+      }
+      return res.json({ queued: rooms.length, fixed_at: fixedAt, ...result });
     }),
 
     syncLog: handle(async (req, res) => {

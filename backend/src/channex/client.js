@@ -187,6 +187,66 @@ export function createChannexClient({
         body: { one_time_token: { property_id: propertyId, ...(groupId ? { group_id: groupId } : {}), username } },
       });
     },
+    deleteRatePlan(id) {
+      return request("DELETE", `/rate_plans/${id}`);
+    },
+    // Per-channel availability rules (close-outs, caps, offsets).
+    listAvailabilityRules(query) {
+      return request("GET", "/channel_availability_rules", { query });
+    },
+    createAvailabilityRule(rule) {
+      return request("POST", "/channel_availability_rules", { body: { channel_availability_rule: rule } });
+    },
+    updateAvailabilityRule(id, rule) {
+      return request("PUT", `/channel_availability_rules/${id}`, { body: { channel_availability_rule: rule } });
+    },
+    deleteAvailabilityRule(id) {
+      return request("DELETE", `/channel_availability_rules/${id}`);
+    },
+    // Listing content: photos, facilities, policy, taxes.
+    createPhoto(photo) {
+      return request("POST", "/photos", { body: { photo } });
+    },
+    updatePhoto(id, photo) {
+      return request("PUT", `/photos/${id}`, { body: { photo } });
+    },
+    deletePhoto(id) {
+      return request("DELETE", `/photos/${id}`);
+    },
+    listPropertyFacilityOptions() {
+      return request("GET", "/property_facilities/options");
+    },
+    createHotelPolicy(policy) {
+      return request("POST", "/hotel_policies", { body: { hotel_policy: policy } });
+    },
+    updateHotelPolicy(id, policy) {
+      return request("PUT", `/hotel_policies/${id}`, { body: { hotel_policy: policy } });
+    },
+    createTax(tax) {
+      return request("POST", "/taxes", { body: { tax } });
+    },
+    updateTax(id, tax) {
+      return request("PUT", `/taxes/${id}`, { body: { tax } });
+    },
+    deleteTax(id) {
+      return request("DELETE", `/taxes/${id}`);
+    },
+    createTaxSet(taxSet) {
+      return request("POST", "/tax_sets", { body: { tax_set: taxSet } });
+    },
+    updateTaxSet(id, taxSet) {
+      return request("PUT", `/tax_sets/${id}`, { body: { tax_set: taxSet } });
+    },
+    deleteTaxSet(id) {
+      return request("DELETE", `/tax_sets/${id}`);
+    },
+    // What channels currently hold, for reconciliation.
+    getAvailability(query) {
+      return request("GET", "/availability", { query });
+    },
+    getRestrictions(query) {
+      return request("GET", "/restrictions", { query });
+    },
     // Airbnb booking requests, inquiries and alteration requests (live feed).
     listLiveFeed(query) {
       return request("GET", "/live_feed", { query });
