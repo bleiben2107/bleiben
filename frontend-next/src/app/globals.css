@@ -2318,3 +2318,5 @@ button.channel-chip:hover {
 .cm-check.warn { border-left-color: var(--warning-ink); }
 .cm-check.bad { border-left-color: var(--danger); }
 .cm-check.idle { border-left-color: var(--hint, #9aa39a); }
+
+.cm-task { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--muted); user-select: all; white-space: nowrap; }

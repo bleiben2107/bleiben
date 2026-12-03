@@ -1,6 +1,6 @@
 # Bleiben × Channex — three-layer channel manager
 
-Status: design, 2 Dec 2026. Nothing here is built yet beyond the Channex backend already in `backend/src/channex/`.
+Status: phases 0–5 built (Dec 2026). Phase 6, certification and pilot, is described in [certification.md](certification.md).
 
 ## 1. The three layers
 
@@ -156,7 +156,7 @@ Nothing existing is removed. iCal, direct bookings, Razorpay, roles and billing 
 | 3 ✅ | **Rooms & rates**, **Inventory** (OTA view) + Calendar restrictions (min/max stay, stop-sell, CTA, CTD) | 1.5 weeks |
 | 4 ✅ | **Bookings** (revisions, Airbnb requests), **Messages**, **Reviews** | 2 weeks |
 | 5 ✅ | **Rules** (markups, per-channel min stay, availability rules), **Content** (photos, facilities, policies, taxes), reconciliation jobs | 1.5 weeks |
-| 6 | Airbnb + Booking.com test accounts, Channex certification, pilot | 1–2 weeks |
+| 6 🟡 | Airbnb + Booking.com test accounts, Channex certification, pilot (code ready; runbook in [certification.md](certification.md)) | 1–2 weeks |
 
 Total ≈ 8–10 weeks for one developer (≈ 5–6 weeks with two: one backend, one web + Flutter).
 

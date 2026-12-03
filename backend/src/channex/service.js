@@ -1,4 +1,5 @@
 import { addDays, bookingCode, nowIso, occupies, roomNights, todayStr, withLocks } from "../bookings/core.js";
+import { config } from "../config.js";
 import { notify } from "../notify.js";
 import {
   buildPropertyPayload,
@@ -140,11 +141,15 @@ export async function syncPropertyToChannex(db, channex, orgId, propertyId) {
  * Rapid mutations for the same room merge into one date window and flush
  * in a single batched `POST /availability` and/or `POST /restrictions` call.
  */
+export const FULL_SYNC_DAYS = 500;
+
 export function createAriOutbox(db, channex, {
-  debounceMs = 1500,
+  debounceMs = config.channex.ariDebounceMs,
+  maxWaitMs = config.channex.ariMaxWaitMs,
   minIntervalMs = ARI_MIN_INTERVAL_MS,
 } = {}) {
   const timers = new Map();
+  const firstChangeAt = new Map();
   const inFlight = new Map();
   const lastPushAt = new Map();
 
@@ -161,10 +166,13 @@ export function createAriOutbox(db, channex, {
     if (debounceMs < 0) return;
     const existing = timers.get(propertyId);
     if (existing) clearTimeout(existing);
+    if (!firstChangeAt.has(propertyId)) firstChangeAt.set(propertyId, Date.now());
+    const wait = Math.max(0, Math.min(debounceMs, firstChangeAt.get(propertyId) + maxWaitMs - Date.now()));
     const t = setTimeout(() => {
       timers.delete(propertyId);
+      firstChangeAt.delete(propertyId);
       flushProperty(propertyId).catch((err) => console.error(`[channex-ari] property ${propertyId}:`, err.message));
-    }, debounceMs);
+    }, wait);
     if (typeof t.unref === "function") t.unref();
     timers.set(propertyId, t);
   }
@@ -372,7 +380,24 @@ export function createAriOutbox(db, channex, {
     return { job: await db.findDoc("channex_outbox", { id: job.id }), ...result };
   }
 
-  return { enqueueAri, flushProperty, flushAll, retryJob };
+  /**
+   * Full sync: every room's next `days` nights of availability, prices and
+   * stay rules in one availability call and one restrictions call.
+   */
+  async function fullSyncProperty(propertyId, { orgId, days = FULL_SYNC_DAYS } = {}) {
+    const rooms = (await db.findDocs("rooms", { property_id: Number(propertyId) })).filter((r) => r.status !== "archived" && r.channex_room_type_id);
+    const from = todayStr();
+    for (const room of rooms) {
+      await enqueueAri({ orgId, propertyId, roomId: room.id, from, to: addDays(from, days), kind: "both" });
+    }
+    const pending = timers.get(Number(propertyId)) ?? timers.get(propertyId);
+    if (pending) clearTimeout(pending);
+    timers.delete(propertyId);
+    firstChangeAt.delete(propertyId);
+    return { rooms: rooms.length, from, to: addDays(from, days - 1), ...(await flushProperty(propertyId, { force: true })) };
+  }
+
+  return { enqueueAri, flushProperty, flushAll, retryJob, fullSyncProperty };
 }
 
 /**

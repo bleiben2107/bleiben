@@ -27,6 +27,7 @@ export function channexRouter(db, services = {}) {
   router.get("/rooms-rates", ctrl.roomsRates);
   router.get("/inventory", ctrl.inventory);
   router.post("/rooms/:roomId/resend", ctrl.resendRoom);
+  router.post("/properties/:propertyId/full-sync", ctrl.fullSync);
   router.get("/bookings", ctrl.channelBookings);
   router.get("/requests", ctrl.listRequests);
   router.post("/requests/:eventId/resolve", ctrl.resolveRequest);
