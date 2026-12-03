@@ -349,7 +349,7 @@ export function propertiesRouter(db, services = {}) {
       return await fn(req, res);
     } catch (err) {
       if (err instanceof InputError) return res.status(400).json({ detail: err.message });
-      if (err?.status === 402) return res.status(402).json({ code: "plan_limit", detail: err.message });
+      if (err?.status === 402) return res.status(402).json({ code: err.code ?? "plan_limit", detail: err.message });
       return next(err);
     }
   };
@@ -645,6 +645,7 @@ export function propertiesRouter(db, services = {}) {
       const now = nowIso();
       const copy = structuredClone(property);
       for (const k of ["id", "slug", "published_at", "deleted_at"]) delete copy[k];
+      for (const k of Object.keys(copy)) if (k.startsWith("channex_") || k === "channel_taxes") delete copy[k];
       const cloned = await db.insertDoc("properties", {
         ...copy,
         propertySerialId: generateSerialId(),
@@ -657,6 +658,7 @@ export function propertiesRouter(db, services = {}) {
       });
       for (const r of await activeRooms(property.id)) {
         const { id: _id, ...room } = r;
+        for (const k of Object.keys(room)) if (k.startsWith("channex_")) delete room[k];
         await db.insertDoc("rooms", { ...room, property_id: cloned.id, created_at: now, updated_at: now });
       }
       await log(cloned, req, "cloned", { from: property.propertySerialId });
@@ -702,7 +704,10 @@ export function propertiesRouter(db, services = {}) {
       if ((await activeRooms(property.id)).some((r) => r.name.toLowerCase() === input.name.toLowerCase())) {
         return res.status(409).json({ detail: `A room called "${input.name}" already exists` });
       }
-      if (req.scope.org_id != null) await assertWithinLimits(db, req.scope.org_id, { addUnits: input.unitCount ?? 1 });
+      if (req.scope.org_id != null) {
+        const add = input.unitCount ?? 1;
+        await assertWithinLimits(db, req.scope.org_id, { addUnits: add, addChannelUnits: property.channex_property_id ? add : 0 });
+      }
       const now = nowIso();
       const room = await db.insertDoc("rooms", {
         ...input,
@@ -738,7 +743,7 @@ export function propertiesRouter(db, services = {}) {
       if (req.scope.org_id != null) {
         const before = room.status === "archived" ? 0 : room.unitCount ?? 1;
         const after = (input.status ?? room.status) === "archived" ? 0 : input.unitCount ?? room.unitCount ?? 1;
-        if (after > before) await assertWithinLimits(db, req.scope.org_id, { addUnits: after - before });
+        if (after > before) await assertWithinLimits(db, req.scope.org_id, { addUnits: after - before, addChannelUnits: property.channex_property_id ? after - before : 0 });
       }
       const updated = await db.updateDoc("rooms", { id: room.id }, { ...input, updated_at: nowIso() });
       await log(property, req, "room_updated", { fields: [updated.name] });

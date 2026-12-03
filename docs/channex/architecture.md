@@ -1,6 +1,6 @@
 # Bleiben × Channex — three-layer channel manager
 
-Status: phases 0–5 built (Dec 2026). Phase 6, certification and pilot, is described in [certification.md](certification.md).
+Status: phases 0–5 and 7 built (Dec 2026). Phase 6, certification and pilot, is described in [certification.md](certification.md).
 
 ## 1. The three layers
 
@@ -157,6 +157,7 @@ Nothing existing is removed. iCal, direct bookings, Razorpay, roles and billing 
 | 4 ✅ | **Bookings** (revisions, Airbnb requests), **Messages**, **Reviews** | 2 weeks |
 | 5 ✅ | **Rules** (markups, per-channel min stay, availability rules), **Content** (photos, facilities, policies, taxes), reconciliation jobs | 1.5 weeks |
 | 6 🟡 | Airbnb + Booking.com test accounts, Channex certification, pilot (code ready; runbook in [certification.md](certification.md)) | 1–2 weeks |
+| 7 ✅ | Billing for channel units: units on connected properties are a paid add-on (placeholder ₹99/month, ₹990/year per unit; 5 free in the trial). Connecting a property or adding units to a connected one is blocked past the limit (402 `channel_units`). Over the limit after a downgrade, sync continues with a warning. Plans bought before this have no channel limit until renewal | done |
 
 Total ≈ 8–10 weeks for one developer (≈ 5–6 weeks with two: one backend, one web + Flutter).
 
@@ -164,5 +165,5 @@ Total ≈ 8–10 weeks for one developer (≈ 5–6 weeks with two: one backend,
 
 - **API key**: none in the repo yet. Put the staging key in `backend/.env` as `CHANNEX_API_KEY` (not in chat, not committed).
 - **White-label plan**: confirm with Channex that the iframe can run on our domain without their branding.
-- **Billing**: Channex charges per active rental unit; Bleiben's plan limits should count Channex-connected units.
+- **Billing**: done in phase 7 (`backend/src/billing/subscription.js`). Prices are placeholders; set them before launch.
 - **Property type values**: confirm `chalet`, `holiday_home` etc. against `GET /properties/options` in staging.

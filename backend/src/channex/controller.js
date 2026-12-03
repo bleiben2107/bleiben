@@ -1,4 +1,5 @@
 import { InputError, addDays, nowIso, roomBasePrice, roomNights, todayStr, toDate } from "../bookings/core.js";
+import { assertWithinLimits, entitlement, propertyUnits } from "../billing/subscription.js";
 import { config } from "../config.js";
 import { ChannexError, createChannexClient } from "./client.js";
 import {
@@ -167,6 +168,22 @@ export function createChannexController(db, services = {}) {
     return property;
   }
 
+  /** 402 unless the org has channel units for a property going on channels for the first time. */
+  async function assertChannelUnits(req, property) {
+    if (property.channex_property_id) return;
+    try {
+      await assertWithinLimits(db, req.scope.org_id, { addChannelUnits: Math.max(1, await propertyUnits(db, property.id)) });
+    } catch (err) {
+      if (err.status === 402) throw new InputError(err.message, 402, { code: err.code ?? "channel_units" });
+      throw err;
+    }
+  }
+
+  async function channelUnitsSummary(orgId) {
+    const e = await entitlement(db, orgId);
+    return { used: e.usage.channel_units, limit: e.limits.max_channel_units, over: e.channel_over_limit, trial: e.plan == null };
+  }
+
   const cleanText = (v, max = 2000) => {
     const t = String(v ?? "").trim();
     if (!t) throw new InputError("Write a message first");
@@ -200,6 +217,7 @@ export function createChannexController(db, services = {}) {
       requireConfigured();
       const property = await db.findDoc("properties", { id: Number(req.params.propertyId), org_id: req.scope.org_id });
       if (!property || property.status === "deleted") throw new InputError("Property not found", 404);
+      await assertChannelUnits(req, property);
 
       const synced = await syncPropertyToChannex(db, channex, req.scope.org_id, property.id);
       const from = todayStr();
@@ -289,6 +307,7 @@ export function createChannexController(db, services = {}) {
         },
         alerts: alerts.sort((a, b) => b.id - a.id).slice(0, 20),
         open_conflicts: conflicts.length,
+        channel_units: await channelUnitsSummary(orgId),
       });
     }),
 
@@ -345,6 +364,7 @@ export function createChannexController(db, services = {}) {
       const property = await db.findDoc("properties", { id: Number(req.body?.property_id), org_id: req.scope.org_id });
       if (!property || property.status === "deleted") throw new InputError("Property not found", 404);
       if (property.status !== "activated") throw new InputError("Publish the property before connecting channels");
+      await assertChannelUnits(req, property);
       let synced = false;
       if (!property.channex_property_id) {
         const result = await syncPropertyToChannex(db, channex, req.scope.org_id, property.id);

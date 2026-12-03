@@ -39,6 +39,7 @@ class _BillingScreenState extends State<BillingScreen> {
   String? _error;
   String _interval = 'month';
   int _units = 1;
+  int _channelUnits = 0;
   bool _busy = false;
 
   bool get _owner => widget.membership.can('billing.manage');
@@ -60,6 +61,9 @@ class _BillingScreenState extends State<BillingScreen> {
         final used = ((_sub!['usage'] as Map)['units'] as num).toInt();
         final bought = (_sub!['units'] as num?)?.toInt() ?? 0;
         _units = [used, bought, 1].reduce((a, b) => a > b ? a : b);
+        final chUsed = (((_sub!['usage'] as Map)['channel_units'] as num?) ?? 0).toInt();
+        final chBought = (_sub!['channel_units'] as num?)?.toInt() ?? 0;
+        _channelUnits = (chUsed > chBought ? chUsed : chBought).clamp(0, _units);
         if (_sub!['interval'] != null) _interval = _sub!['interval'] as String;
       });
     } catch (e) {
@@ -70,7 +74,7 @@ class _BillingScreenState extends State<BillingScreen> {
   Future<void> _buy(String plan) async {
     setState(() => _busy = true);
     try {
-      final o = (await widget.api.post('/api/billing/checkout', {'plan': plan, 'interval': _interval, 'units': _units}) as Map).cast<String, dynamic>();
+      final o = (await widget.api.post('/api/billing/checkout', {'plan': plan, 'interval': _interval, 'units': _units, 'channel_units': _channelUnits}) as Map).cast<String, dynamic>();
       Map<String, dynamic>? body;
       if (!mounted) return;
       if (o['provider'] == 'test') {
@@ -182,7 +186,11 @@ class _BillingScreenState extends State<BillingScreen> {
             ),
             const SizedBox(height: 10),
             Text('Using ${usage['properties']} propert${usage['properties'] == 1 ? 'y' : 'ies'}${limits['max_properties'] != null ? ' of ${limits['max_properties']}' : ''} · '
-                '${usage['units']} unit(s)${limits['max_units'] != null ? ' of ${limits['max_units']}' : ''}', style: AppFonts.sans(color: AppTheme.muted)),
+                '${usage['units']} unit(s)${limits['max_units'] != null ? ' of ${limits['max_units']}' : ''} · '
+                '${usage['channel_units'] ?? 0} on channels${limits['max_channel_units'] != null ? ' of ${limits['max_channel_units']}' : ''}', style: AppFonts.sans(color: AppTheme.muted)),
+            if (s['channel_over_limit'] == true)
+              Text('You have more units on channels than your plan covers. They keep syncing; add channel units below to connect more.',
+                  key: const Key('billing-channel-over'), style: AppFonts.sans(color: AppTheme.warningInk, fontWeight: FontWeight.w600)),
             if (_owner && status == 'active') TextButton(onPressed: () => _cancelOrResume(true), style: TextButton.styleFrom(foregroundColor: AppTheme.danger), child: const Text('Cancel plan')),
             if (_owner && status == 'cancelling') TextButton(onPressed: () => _cancelOrResume(false), child: const Text('Keep my plan')),
           ]),
@@ -199,13 +207,21 @@ class _BillingScreenState extends State<BillingScreen> {
         const SizedBox(height: 8),
         Row(children: [
           Text('Units (rooms you rent out): ', style: AppFonts.sans()),
-          IconButton(tooltip: 'Fewer units', onPressed: _units > ((usage['units'] as num).toInt()).clamp(1, 1000) ? () => setState(() => _units--) : null, icon: const Icon(Icons.remove_circle_outline)),
+          IconButton(tooltip: 'Fewer units', onPressed: _units > ((usage['units'] as num).toInt()).clamp(1, 1000) && _units - 1 >= _minChannel(usage) ? () => setState(() { _units--; if (_channelUnits > _units) _channelUnits = _units; }) : null, icon: const Icon(Icons.remove_circle_outline)),
           Text('$_units', key: const Key('billing-units'), style: AppFonts.sans(fontWeight: FontWeight.w700)),
           IconButton(tooltip: 'More units', onPressed: _units < 1000 ? () => setState(() => _units++) : null, icon: const Icon(Icons.add_circle_outline)),
         ]),
+        Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('Units on channels (Airbnb, Booking.com…): ', style: AppFonts.sans()),
+          IconButton(tooltip: 'Fewer channel units', onPressed: _channelUnits > _minChannel(usage) ? () => setState(() => _channelUnits--) : null, icon: const Icon(Icons.remove_circle_outline)),
+          Text('$_channelUnits', key: const Key('billing-channel-units'), style: AppFonts.sans(fontWeight: FontWeight.w700)),
+          IconButton(tooltip: 'More channel units', onPressed: _channelUnits < _units ? () => setState(() => _channelUnits++) : null, icon: const Icon(Icons.add_circle_outline)),
+          Text('${money(((p['channel_unit_price'] as Map?)?[_interval] as num?) ?? 0)} / unit / ${_interval == 'year' ? 'year' : 'month'} · iCal sync stays free',
+              style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+        ]),
         const SizedBox(height: 8),
         Wrap(spacing: 14, runSpacing: 14, children: [
-          for (final plan in (p['plans'] as List).cast<Map>()) _planCard(plan, (p['feature_labels'] as Map).cast(), s, p['gst_rate'] as num),
+          for (final plan in (p['plans'] as List).cast<Map>()) _planCard(plan, (p['feature_labels'] as Map).cast(), s, p['gst_rate'] as num, ((p['channel_unit_price'] as Map?)?[_interval] as num?) ?? 0),
         ]),
         if (!_owner) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Only the owner can change the plan.', style: AppFonts.sans(color: AppTheme.muted))),
         const SizedBox(height: 26),
@@ -227,18 +243,20 @@ class _BillingScreenState extends State<BillingScreen> {
                 style: AppFonts.sans(fontSize: 13.5)),
           ),
         const SizedBox(height: 10),
-        Text('Prices exclude ${((p['gst_rate'] as num) * 100).round()}% GST. After a plan or trial ends you get ${p['grace_days']} days of read-only access before the booking page closes.',
+        Text('Prices exclude ${((p['gst_rate'] as num) * 100).round()}% GST. The free trial includes ${p['trial_channel_units']} units on channels. After a plan or trial ends you get ${p['grace_days']} days of read-only access before the booking page closes.',
             style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
       ],
     );
   }
 
-  Widget _planCard(Map plan, Map<String, dynamic> labels, Map<String, dynamic> s, num gst) {
+  int _minChannel(Map usage) => ((usage['channel_units'] as num?) ?? 0).toInt();
+
+  Widget _planCard(Map plan, Map<String, dynamic> labels, Map<String, dynamic> s, num gst, num channelPrice) {
     final price = ((plan['unit_price'] as Map)[_interval] as num);
     final maxUnits = plan['max_units'] as num?;
     final fits = maxUnits == null || _units <= maxUnits;
     final current = s['plan'] == plan['id'] && ['active', 'cancelling'].contains(s['status']);
-    final subtotal = price * _units;
+    final subtotal = price * _units + channelPrice * _channelUnits;
     return Container(
       width: 320,
       padding: const EdgeInsets.all(18),
@@ -252,7 +270,7 @@ class _BillingScreenState extends State<BillingScreen> {
         Text('${plan['tagline']}', style: AppFonts.sans(color: AppTheme.muted, fontSize: 13)),
         const SizedBox(height: 10),
         Text('${money(price)} / unit / ${_interval == 'year' ? 'year' : 'month'}', style: AppFonts.sans(fontSize: 16, fontWeight: FontWeight.w600)),
-        Text('$_units unit(s): ${money(subtotal)} + GST = ${money(subtotal * (1 + gst))}', style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+        Text('$_units unit(s)${_channelUnits > 0 ? ' + $_channelUnits on channels' : ''}: ${money(subtotal)} + GST = ${money(subtotal * (1 + gst))}', style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
         Text('${plan['max_properties'] == null ? 'Unlimited properties' : 'Up to ${plan['max_properties']} properties'} · ${maxUnits == null ? 'any number of units' : 'up to $maxUnits units'}',
             style: AppFonts.sans(fontSize: 13)),
         const SizedBox(height: 8),
