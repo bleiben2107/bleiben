@@ -260,13 +260,25 @@ export function createAriOutbox(db, channex, {
       }
 
       if ((job.kind === "restrictions" || job.kind === "both") && room.channex_rate_plan_id) {
-        for (const r of compressRanges(snap, (n) => (n.price > 0 ? formatRate(n.price) : null))) {
+        // Price and stay rules go together; a night with no rules sends the
+        // defaults so an earlier rule on the channel is cleared.
+        const restrKey = (n) =>
+          n.price > 0
+            ? [formatRate(n.price), n.min_stay, n.max_stay, n.stop_sell, n.closed_to_arrival, n.closed_to_departure].join("|")
+            : null;
+        for (const r of compressRanges(snap, restrKey)) {
+          const n = r.sample;
           restrValues.push({
             property_id: property.channex_property_id,
             rate_plan_id: room.channex_rate_plan_id,
             date_from: r.date_from,
             date_to: r.date_to,
-            rate: formatRate(r.sample.price),
+            rate: formatRate(n.price),
+            min_stay_arrival: n.min_stay,
+            max_stay: n.max_stay,
+            stop_sell: n.stop_sell,
+            closed_to_arrival: n.closed_to_arrival,
+            closed_to_departure: n.closed_to_departure,
           });
         }
       }

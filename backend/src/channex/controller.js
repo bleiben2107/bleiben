@@ -1,4 +1,4 @@
-import { InputError, addDays, nowIso, todayStr } from "../bookings/core.js";
+import { InputError, addDays, nowIso, roomBasePrice, roomNights, todayStr, toDate } from "../bookings/core.js";
 import { config } from "../config.js";
 import { ChannexError, createChannexClient } from "./client.js";
 import { verifyChannexHmac } from "./model.js";
@@ -306,6 +306,95 @@ export function createChannexController(db, services = {}) {
             mapped: Boolean(r.channex_rate_plan_id && c.mapped_rate_plan_ids.includes(r.channex_rate_plan_id)),
           })),
         })),
+      });
+    }),
+
+    // Rooms & rates: each room as channels receive it, with the next 30 days at a glance.
+    roomsRates: handle(async (req, res) => {
+      const property = await db.findDoc("properties", { id: Number(req.query.property_id), org_id: req.scope.org_id });
+      if (!property || property.status === "deleted") throw new InputError("Property not found", 404);
+      const rooms = (await db.findDocs("rooms", { property_id: property.id })).filter((r) => r.status !== "archived").sort((a, b) => a.id - b.id);
+      const from = todayStr();
+      const to = addDays(from, 30);
+      const jobs = await db.findDocs("channex_outbox", { property_id: property.id });
+      const out = [];
+      for (const room of rooms) {
+        const snap = await roomNights(db, room, property, from, to);
+        const prices = snap.map((n) => n.price).filter((p) => p > 0);
+        const mine = jobs.filter((j) => j.room_id === room.id);
+        const lastSent = mine.filter((j) => j.status === "sent").map((j) => j.sent_at).sort().at(-1) ?? null;
+        out.push({
+          id: room.id,
+          name: room.name,
+          units: room.unitCount ?? 1,
+          max_guests: (room.maxAdults ?? 2) + (room.maxChildren ?? 0),
+          base_price: roomBasePrice(room, property),
+          rate_plan: `${room.name || "Standard"} - Standard`,
+          synced: Boolean(room.channex_room_type_id && room.channex_rate_plan_id),
+          last_sent_at: lastSent,
+          pending: mine.filter((j) => ["pending", "sending"].includes(j.status)).length,
+          failed: mine.filter((j) => j.status === "failed").length,
+          next_30: {
+            min_price: prices.length ? Math.min(...prices) : 0,
+            max_price: prices.length ? Math.max(...prices) : 0,
+            custom_price_nights: snap.filter((n) => n.custom_price).length,
+            rule_nights: snap.filter((n) => n.custom_rules).length,
+            stop_sell_nights: snap.filter((n) => n.stop_sell).length,
+            blocked_nights: snap.filter((n) => n.blocked).length,
+            sold_out_nights: snap.filter((n) => n.available === 0).length,
+          },
+        });
+      }
+      return res.json({
+        configured: channex.configured,
+        property: { id: property.id, title: property.title, status: property.status, currency: (property.currency || "INR").toUpperCase(), connected: Boolean(property.channex_property_id) },
+        rooms: out,
+      });
+    }),
+
+    // Send a room's next 365 days again (prices, availability and stay rules).
+    resendRoom: handle(async (req, res) => {
+      requireConfigured();
+      const room = await db.findDoc("rooms", { id: Number(req.params.roomId) });
+      const property = room ? await db.findDoc("properties", { id: room.property_id, org_id: req.scope.org_id }) : null;
+      if (!room || !property) throw new InputError("Room not found", 404);
+      if (!property.channex_property_id) throw new InputError("Connect this property to a channel first", 409);
+      const from = todayStr();
+      await outbox.enqueueAri({ orgId: req.scope.org_id, propertyId: property.id, roomId: room.id, from, to: addDays(from, 365), kind: "both" });
+      const result = await outbox.flushProperty(property.id, { force: true });
+      return res.json({ queued: true, ...result });
+    }),
+
+    // Inventory: what channels receive per night — availability, price and stay rules.
+    inventory: handle(async (req, res) => {
+      const property = await db.findDoc("properties", { id: Number(req.query.property_id), org_id: req.scope.org_id });
+      if (!property || property.status === "deleted") throw new InputError("Property not found", 404);
+      const from = toDate(req.query.from) && req.query.from >= todayStr() ? req.query.from : todayStr();
+      const days = Math.min(31, Math.max(1, Number(req.query.days) || 14));
+      const to = addDays(from, days);
+      const rooms = (await db.findDocs("rooms", { property_id: property.id })).filter((r) => r.status !== "archived").sort((a, b) => a.id - b.id);
+      const out = [];
+      for (const room of rooms) {
+        const cells = (await roomNights(db, room, property, from, to)).map((n) => ({
+          date: n.date,
+          available: n.available,
+          units: n.units,
+          price: n.price,
+          blocked: n.blocked,
+          min_stay: n.min_stay,
+          max_stay: n.max_stay,
+          stop_sell: n.stop_sell,
+          closed_to_arrival: n.closed_to_arrival,
+          closed_to_departure: n.closed_to_departure,
+        }));
+        out.push({ id: room.id, name: room.name, synced: Boolean(room.channex_room_type_id && room.channex_rate_plan_id), cells });
+      }
+      return res.json({
+        configured: channex.configured,
+        property: { id: property.id, title: property.title, currency: (property.currency || "INR").toUpperCase(), connected: Boolean(property.channex_property_id) },
+        from,
+        to,
+        rooms: out,
       });
     }),
 

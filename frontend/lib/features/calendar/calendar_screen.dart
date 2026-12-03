@@ -624,7 +624,8 @@ class _CalendarScreenState extends State<CalendarScreen> {
     return Tooltip(
       message: c.blocked
           ? 'Blocked${c.blockReason == null || c.blockReason!.isEmpty ? '' : ' · ${c.blockReason}'}${c.blockNotes == null || c.blockNotes!.isEmpty ? '' : '\n${c.blockNotes}'}'
-          : '${c.available} of ${c.units} available · ${money(c.price)}${c.customPrice ? ' (custom)' : ''}',
+          : '${c.available} of ${c.units} available · ${money(c.price)}${c.customPrice ? ' (custom)' : ''}'
+              '${c.rulesText.isEmpty ? '' : '\n${c.rulesText}'}',
       waitDuration: const Duration(milliseconds: 500),
       child: InkWell(
         key: Key('cell-${r.id}-${c.date}'),
@@ -643,15 +644,25 @@ class _CalendarScreenState extends State<CalendarScreen> {
           ),
           child: Opacity(
             opacity: past ? 0.55 : 1,
-            child: Column(children: [
+            child: Stack(clipBehavior: Clip.none, children: [
+              Positioned.fill(child: Column(children: [
               Text(money(c.price),
                   style: AppFonts.sans(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: c.customPrice ? AppTheme.clay : AppTheme.ink,
                       decoration: c.blocked ? TextDecoration.lineThrough : null)),
-              Text(c.blocked ? 'Blocked' : c.booked > c.units ? 'Overbooked' : soldOut ? 'Sold out' : '${c.available} left',
-                  style: AppFonts.sans(fontSize: 11.5, color: c.blocked ? AppTheme.danger : AppTheme.muted)),
+              Text(c.blocked ? 'Blocked' : c.booked > c.units ? 'Overbooked' : soldOut ? 'Sold out' : c.stopSell ? 'Closed' : '${c.available} left',
+                  style: AppFonts.sans(fontSize: 11.5, color: c.blocked || c.stopSell ? AppTheme.danger : AppTheme.muted)),
+              ])),
+              // Small marker on nights with stay rules (details in the tooltip).
+              if (c.rulesText.isNotEmpty && !c.stopSell)
+                Positioned(
+                  top: -3,
+                  right: 4,
+                  child: Text(c.minStay > 1 ? '${c.minStay}N' : '•',
+                      style: AppFonts.sans(fontSize: 10, fontWeight: FontWeight.w700, color: AppTheme.terra)),
+                ),
             ]),
           ),
         ),
@@ -729,6 +740,11 @@ class _SelectionPanelState extends State<_SelectionPanel> {
   bool _percent = false;
   bool _busy = false;
   final Set<int> _days = {}; // 0=Sun..6=Sat, empty = every day
+  final _minStay = TextEditingController();
+  final _maxStay = TextEditingController();
+  bool _stopSell = false;
+  bool _noArrival = false;
+  bool _noDeparture = false;
 
   _CalendarScreenState get s => widget.state;
   _Selection get sel => s._sel!;
@@ -739,6 +755,12 @@ class _SelectionPanelState extends State<_SelectionPanel> {
   @override
   void initState() {
     super.initState();
+    final first = cells.first;
+    if (first.minStay > 1) _minStay.text = '${first.minStay}';
+    if (first.maxStay > 0) _maxStay.text = '${first.maxStay}';
+    _stopSell = first.stopSell;
+    _noArrival = first.closedToArrival;
+    _noDeparture = first.closedToDeparture;
     final blocked = cells.where((c) => c.blocked).toList();
     if (blocked.isNotEmpty) {
       final r = blocked.first.blockReason;
@@ -751,6 +773,8 @@ class _SelectionPanelState extends State<_SelectionPanel> {
   void dispose() {
     _price.dispose();
     _notes.dispose();
+    _minStay.dispose();
+    _maxStay.dispose();
     super.dispose();
   }
 
@@ -933,6 +957,92 @@ class _SelectionPanelState extends State<_SelectionPanel> {
               child: const Text('Apply price'),
             ),
           ),
+        const Divider(height: 28),
+        Text('Stay rules', style: AppFonts.sans(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 4),
+        Text('Apply to your booking page and every connected channel. Min and max stay count from the check-in night.',
+            style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(
+            child: TextField(
+              key: const Key('rule-min-stay'),
+              controller: _minStay,
+              enabled: s._canEdit,
+              keyboardType: TextInputType.number,
+              inputFormatters: InputRules.digits,
+              decoration: const InputDecoration(labelText: 'Min nights', isDense: true),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: TextField(
+              key: const Key('rule-max-stay'),
+              controller: _maxStay,
+              enabled: s._canEdit,
+              keyboardType: TextInputType.number,
+              inputFormatters: InputRules.digits,
+              decoration: const InputDecoration(labelText: 'Max nights', isDense: true),
+            ),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        for (final (key, label, value, set) in [
+          ('rule-stop-sell', 'Close to new bookings (stop-sell)', _stopSell, (bool v) => _stopSell = v),
+          ('rule-cta', 'No check-in on these days', _noArrival, (bool v) => _noArrival = v),
+          ('rule-ctd', 'No check-out on these days', _noDeparture, (bool v) => _noDeparture = v),
+        ])
+          CheckboxListTile(
+            key: Key(key),
+            value: value,
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            visualDensity: VisualDensity.compact,
+            title: Text(label, style: AppFonts.sans(fontSize: 14)),
+            onChanged: s._canEdit ? (v) => setState(() => set(v ?? false)) : null,
+          ),
+        if (s._canEdit)
+          Wrap(spacing: 8, children: [
+            OutlinedButton(
+              key: const Key('apply-rules'),
+              onPressed: _busy
+                  ? null
+                  : () {
+                      final min = _minStay.text.trim().isEmpty ? 1 : int.parse(_minStay.text.trim());
+                      final max = _maxStay.text.trim().isEmpty ? null : int.parse(_maxStay.text.trim());
+                      if (min < 1 || min > 365 || (max != null && (max < 1 || max > 365))) return showSnack(context, 'Nights must be from 1 to 365');
+                      if (max != null && max < min) return showSnack(context, "Max nights can't be less than min nights");
+                      _do(() async {
+                        final updated = await api.setStayRules(ids, from, to,
+                            minStay: min,
+                            maxStay: max,
+                            sendMaxStay: true,
+                            stopSell: _stopSell,
+                            closedToArrival: _noArrival,
+                            closedToDeparture: _noDeparture,
+                            days: _dow);
+                        if (updated == 0) throw ApiException('No dates matched the selected weekdays');
+                      }, 'Stay rules saved');
+                    },
+              child: const Text('Save rules'),
+            ),
+            if (cells.any((c) => c.customRules))
+              TextButton(
+                key: const Key('clear-rules'),
+                onPressed: _busy
+                    ? null
+                    : () {
+                        setState(() {
+                          _minStay.clear();
+                          _maxStay.clear();
+                          _stopSell = _noArrival = _noDeparture = false;
+                        });
+                        _do(() => api.setStayRules(ids, from, to, clear: true, days: _dow), 'Stay rules removed');
+                      },
+                child: const Text('Remove rules'),
+              ),
+          ]),
         if (s._canBook) ...[
           const Divider(height: 28),
           SizedBox(

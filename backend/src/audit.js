@@ -19,6 +19,7 @@ const RULES = [
   [/^POST \/api\/calendar\/unblock$/, "Opened blocked dates"],
   [/^PATCH \/api\/calendar\/blocks$/, "Edited a block reason"],
   [/^PUT \/api\/calendar\/rates$/, "Changed prices"],
+  [/^PUT \/api\/calendar\/rules$/, "Changed stay rules"],
   [/^POST \/api\/properties$/, "Created a property"],
   [/^POST \/api\/properties\/\d+\/publish$/, "Published a property"],
   [/^POST \/api\/properties\/\d+\/unpublish$/, "Unpublished a property"],

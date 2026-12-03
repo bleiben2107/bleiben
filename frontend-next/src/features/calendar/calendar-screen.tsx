@@ -8,7 +8,7 @@ import { ApiException } from "@/lib/api";
 import type { Membership } from "@/lib/auth";
 import { addDays, daysBetween, MONTHS, today as todayDate, weekday, ymd } from "@/lib/dates";
 import { filters } from "@/lib/inputRules";
-import { barCovers, BookingBar, BookingsApi, bookingSources, CalendarData, CalendarProperty, CalendarRoom, money, parseYmd, prettyDate, statusLabels, weekdays } from "../bookings/api";
+import { barCovers, BookingBar, BookingsApi, bookingSources, CalendarData, CalendarProperty, CalendarRoom, money, parseYmd, prettyDate, statusLabels, stayRulesText, weekdays } from "../bookings/api";
 import { errorText, showBookingDetail, showCreateBookingDialog, sideSheetWidth } from "../bookings/dialogs";
 
 const DAY_W = 80;
@@ -433,7 +433,8 @@ export function CalendarScreen({ api, membership }: { api: BookingsApi; membersh
             const selected = sel != null && sel.room.id === r.id && i >= sel.start && i <= sel.end;
             const soldOut = !c.blocked && c.available <= 0;
             const bg = selected ? "#DCE6D3" : !c.blocked && c.booked > c.units ? "var(--danger-soft)" : c.blocked ? "#E9E6E1" : soldOut ? "var(--sand)" : "#fff";
-            const tip = c.blocked ? `Blocked${c.blockReason ? ` · ${c.blockReason}` : ""}${c.blockNotes ? `\n${c.blockNotes}` : ""}` : `${c.available} of ${c.units} available · ${money(c.price)}${c.customPrice ? " (custom)" : ""}`;
+            const rules = stayRulesText(c);
+            const tip = (c.blocked ? `Blocked${c.blockReason ? ` · ${c.blockReason}` : ""}${c.blockNotes ? `\n${c.blockNotes}` : ""}` : `${c.available} of ${c.units} available · ${money(c.price)}${c.customPrice ? " (custom)" : ""}`) + (rules ? `\n${rules}` : "");
             return (
               <button
                 key={c.date}
@@ -441,10 +442,11 @@ export function CalendarScreen({ api, membership }: { api: BookingsApi; membersh
                 title={tip}
                 onClick={() => tapCell(p, r, i)}
                 className="col"
-                style={{ width: DAY_W, height: h, flexShrink: 0, alignItems: "center", paddingTop: 6, background: bg, border: "none", borderBottom: border, borderRight: border, borderTop: selected ? "1.5px solid var(--forest)" : "none", cursor: "pointer", opacity: c.date < today ? 0.55 : 1 }}
+                style={{ position: "relative", width: DAY_W, height: h, flexShrink: 0, alignItems: "center", paddingTop: 6, background: bg, border: "none", borderBottom: border, borderRight: border, borderTop: selected ? "1.5px solid var(--forest)" : "none", cursor: "pointer", opacity: c.date < today ? 0.55 : 1 }}
               >
                 <span style={{ fontSize: 13, fontWeight: 600, color: c.customPrice ? "var(--clay)" : "var(--ink)", textDecoration: c.blocked ? "line-through" : undefined }}>{money(c.price)}</span>
-                <span style={{ fontSize: 11.5, color: c.blocked ? "var(--danger)" : "var(--muted)" }}>{c.blocked ? "Blocked" : c.booked > c.units ? "Overbooked" : soldOut ? "Sold out" : `${c.available} left`}</span>
+                <span style={{ fontSize: 11.5, color: c.blocked || c.stopSell ? "var(--danger)" : "var(--muted)" }}>{c.blocked ? "Blocked" : c.booked > c.units ? "Overbooked" : soldOut ? "Sold out" : c.stopSell ? "Closed" : `${c.available} left`}</span>
+                {rules && !c.stopSell ? <span className="cal-rule-mark" aria-label={rules}>{c.minStay > 1 ? `${c.minStay}N` : "•"}</span> : null}
               </button>
             );
           })}
@@ -549,6 +551,12 @@ function SelectionPanel({
   const [percent, setPercent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>([]); // 0=Sun..6=Sat, empty = every day
+  const firstCell = initial.room.cells[initial.start];
+  const [minStay, setMinStay] = useState(firstCell.minStay > 1 ? String(firstCell.minStay) : "");
+  const [maxStay, setMaxStay] = useState(firstCell.maxStay > 0 ? String(firstCell.maxStay) : "");
+  const [stopSell, setStopSell] = useState(firstCell.stopSell);
+  const [noArrival, setNoArrival] = useState(firstCell.closedToArrival);
+  const [noDeparture, setNoDeparture] = useState(firstCell.closedToDeparture);
   const initCells = initial.room.cells.slice(initial.start, initial.end + 1);
   const firstBlocked = initCells.find((c) => c.blocked);
   const [reason, setReason] = useState(firstBlocked?.blockReason && BLOCK_REASONS.includes(firstBlocked.blockReason) ? firstBlocked.blockReason : BLOCK_REASONS[0]);
@@ -685,6 +693,71 @@ function SelectionPanel({
           >
             Apply price
           </Button>
+        </div>
+      ) : null}
+      <hr className="divider" style={{ margin: "14px 0" }} />
+      <div style={{ fontWeight: 700 }}>Stay rules</div>
+      <div style={{ fontSize: 12.5, color: "var(--muted)", marginTop: 4 }}>Apply to your booking page and every connected channel. Min and max stay count from the check-in night.</div>
+      <div className="row" style={{ gap: 8, marginTop: 10 }}>
+        <div className="grow">
+          <TextField id="rule-min-stay" dense label="Min nights" value={minStay} onChange={setMinStay} filter={filters.digits} disabled={!canEdit} inputMode="numeric" />
+        </div>
+        <div className="grow">
+          <TextField id="rule-max-stay" dense label="Max nights" value={maxStay} onChange={setMaxStay} filter={filters.digits} disabled={!canEdit} inputMode="numeric" />
+        </div>
+      </div>
+      <div className="col" style={{ gap: 2, marginTop: 8 }}>
+        {(
+          [
+            ["rule-stop-sell", "Close to new bookings (stop-sell)", stopSell, setStopSell],
+            ["rule-cta", "No check-in on these days", noArrival, setNoArrival],
+            ["rule-ctd", "No check-out on these days", noDeparture, setNoDeparture],
+          ] as const
+        ).map(([id, label, on, set]) => (
+          <label key={id} className="row" style={{ gap: 8, fontSize: 14, cursor: canEdit ? "pointer" : "default", padding: "4px 0" }}>
+            <input id={id} type="checkbox" checked={on} disabled={!canEdit} onChange={(e) => set(e.target.checked)} style={{ width: 16, height: 16, accentColor: "var(--forest)" }} />
+            {label}
+          </label>
+        ))}
+      </div>
+      {canEdit ? (
+        <div className="wrap" style={{ gap: 8, marginTop: 8 }}>
+          <Button
+            id="apply-rules"
+            kind="outline"
+            small
+            disabled={busy}
+            onClick={() => {
+              const min = minStay.trim() ? parseInt(minStay, 10) : 1;
+              const max = maxStay.trim() ? parseInt(maxStay, 10) : null;
+              if (min < 1 || min > 365 || (max != null && (max < 1 || max > 365))) return app.snack("Nights must be from 1 to 365");
+              if (max != null && max < min) return app.snack("Max nights can't be less than min nights");
+              run(async () => {
+                const updated = await api.setStayRules(ids, from, to, { minStay: min, maxStay: max, stopSell, closedToArrival: noArrival, closedToDeparture: noDeparture, days: dow });
+                if (updated === 0) throw new ApiException("No dates matched the selected weekdays");
+              }, "Stay rules saved");
+            }}
+          >
+            Save rules
+          </Button>
+          {cells.some((c) => c.customRules) ? (
+            <Button
+              id="clear-rules"
+              kind="text"
+              small
+              disabled={busy}
+              onClick={() => {
+                setMinStay("");
+                setMaxStay("");
+                setStopSell(false);
+                setNoArrival(false);
+                setNoDeparture(false);
+                run(() => api.setStayRules(ids, from, to, { clear: true, days: dow }), "Stay rules removed");
+              }}
+            >
+              Remove rules
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {canBook ? (

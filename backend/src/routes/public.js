@@ -5,6 +5,7 @@ import { Router } from "express";
 import {
   InputError,
   assertAvailable,
+  assertStayRules,
   bookingCode,
   nowIso,
   quote,
@@ -265,12 +266,13 @@ export function publicRouter(db, services = {}) {
       for (const r of await activeRooms(db, p.id)) {
         try {
           const snap = await assertAvailable(db, r, p, checkIn, checkOut);
+          await assertStayRules(db, r, checkIn, checkOut);
           const q = quote(r, p, snap, guests);
           const fits = guests <= (r.maxAdults ?? 2) + (r.maxChildren ?? 0);
           out.push({ room_id: r.id, available: fits, reason: fits ? null : "Too many guests for this room", ...q });
         } catch (err) {
           if (!(err instanceof InputError)) throw err;
-          out.push({ room_id: r.id, available: false, reason: "Not available for these dates" });
+          out.push({ room_id: r.id, available: false, reason: err.extra?.rule ? err.message : "Not available for these dates" });
         }
       }
       return res.json({ check_in: checkIn, check_out: checkOut, rooms: out, advance_percent: Number(p.advancePercent ?? 0) });
@@ -298,6 +300,7 @@ export function publicRouter(db, services = {}) {
 
       const booking = await withLocks([`room:${room.id}`], async () => {
         const snap = await assertAvailable(db, room, p, body.check_in, body.check_out);
+        await assertStayRules(db, room, body.check_in, body.check_out);
         const q = quote(room, p, snap, adults + children);
         const pct = Math.min(100, Math.max(0, Number(p.advancePercent ?? 0)));
         const due = gw ? (pct > 0 && pct < 100 ? Math.ceil((q.total * pct) / 100) : q.total) : 0;

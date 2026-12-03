@@ -11,6 +11,7 @@ import {
   requireRange,
   roomBasePrice,
   roomNights,
+  stayRulesOf,
   todayStr,
   toDate,
   withLocks,
@@ -240,6 +241,71 @@ export function calendarRouter(db, services = {}) {
           const existing = await db.findDoc("rates", { room_id: room.id, date });
           if (existing) await db.updateDoc("rates", { id: existing.id }, { price: next, updated_at: nowIso() });
           else await db.insertDoc("rates", { org_id: req.scope.org_id, room_id: room.id, property_id: room.property_id, date, price: next, created_at: nowIso() });
+          updated += 1;
+        }
+      }
+      if (updated > 0) {
+        const from = dates[0];
+        const to = addDays(dates.at(-1), 1);
+        for (const { room } of targets) {
+          await enqueueAri({ orgId: req.scope.org_id, propertyId: room.property_id, roomId: room.id, from, to, kind: "restrictions" });
+        }
+      }
+      return res.json({ updated });
+    }),
+  );
+
+  // Stay rules (min/max stay, stop-sell, closed to arrival/departure) — selected weekdays only.
+  // Send only the fields to change; `clear: true` removes every rule on those nights.
+  router.put(
+    "/rules",
+    handle(async (req, res) => {
+      const targets = await resolveRooms(db, req.scope.org_id, req.body?.room_ids);
+      const dates = selectedDates(req.body);
+      const body = req.body ?? {};
+      const clear = body.clear === true;
+      const patch = {};
+      if (!clear) {
+        const intField = (key, min, label) => {
+          if (body[key] === undefined) return;
+          const v = body[key] === null || body[key] === "" ? null : Number(body[key]);
+          if (v !== null && (!Number.isInteger(v) || v < min || v > 365)) throw new InputError(`${label} must be a whole number from ${min} to 365`);
+          patch[key] = v;
+        };
+        intField("min_stay", 1, "Minimum stay");
+        intField("max_stay", 1, "Maximum stay");
+        for (const key of ["stop_sell", "closed_to_arrival", "closed_to_departure"]) {
+          if (body[key] !== undefined) patch[key] = body[key] === true;
+        }
+        if (!Object.keys(patch).length) throw new InputError("Choose at least one rule to change");
+      }
+      // Work out every night first so a bad combination changes nothing.
+      const plan = [];
+      for (const { room } of targets) {
+        for (const date of dates) {
+          const existing = await db.findDoc("stay_rules", { room_id: room.id, date });
+          const next = clear ? null : stayRulesOf({ ...existing, ...patch });
+          if (next && next.max_stay > 0 && next.max_stay < next.min_stay) {
+            throw new InputError(`Maximum stay can't be shorter than the minimum stay (${room.name}, ${date})`);
+          }
+          plan.push({ room, date, existing, next });
+        }
+      }
+      let updated = 0;
+      for (const { room, date, existing, next } of plan) {
+        {
+          if (clear) {
+            if (existing) updated += await db.deleteDocs("stay_rules", { id: existing.id });
+            continue;
+          }
+          const isDefault = next.min_stay === 1 && next.max_stay === 0 && !next.stop_sell && !next.closed_to_arrival && !next.closed_to_departure;
+          if (isDefault) {
+            if (existing) await db.deleteDocs("stay_rules", { id: existing.id });
+          } else if (existing) {
+            await db.updateDoc("stay_rules", { id: existing.id }, { ...next, updated_at: nowIso() });
+          } else {
+            await db.insertDoc("stay_rules", { org_id: req.scope.org_id, room_id: room.id, property_id: room.property_id, date, ...next, created_at: nowIso() });
+          }
           updated += 1;
         }
       }

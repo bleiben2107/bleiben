@@ -2060,3 +2060,81 @@ button.channel-chip:hover {
   margin: 12px 6px;
   background: var(--line);
 }
+
+/* Calendar: small marker on nights with stay rules (details in the tooltip). */
+.cal-rule-mark {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--terra);
+}
+
+/* Channel Manager: Rooms & rates cards and the Inventory grid. */
+.cm-rooms {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
+  gap: 12px;
+}
+.cm-room {
+  padding: 16px 18px;
+}
+.cm-room-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+.cm-k {
+  font-size: 12px;
+  color: var(--muted);
+}
+.cm-v {
+  font-weight: 600;
+  font-size: 14px;
+  margin-top: 2px;
+}
+.cm-inv th,
+.cm-inv td {
+  text-align: center;
+  white-space: nowrap;
+  min-width: 64px;
+  padding: 8px 6px;
+}
+.cm-inv th.we {
+  background: var(--canvas);
+}
+.cm-inv .cm-inv-label {
+  text-align: left;
+  min-width: 110px;
+  color: var(--muted);
+  position: sticky;
+  left: 0;
+  background: #fff;
+}
+.cm-inv tr.cm-inv-room td {
+  text-align: left;
+  font-weight: 700;
+  background: var(--canvas);
+  position: static;
+}
+.cm-inv td.closed {
+  color: var(--danger);
+  font-weight: 600;
+}
+.cm-inv td.ruled {
+  color: var(--terra);
+  font-weight: 600;
+}
+@media (max-width: 520px) {
+  .cm-rooms {
+    grid-template-columns: 1fr;
+  }
+  .cm-room-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
