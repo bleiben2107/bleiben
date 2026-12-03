@@ -519,6 +519,10 @@ export async function processBookingRevision(db, services, revision, { outbox } 
       const adults = Math.max(1, Number(occ.adults ?? 1));
       const children = Math.max(0, Number(occ.children ?? 0));
       const total = parseRevisionAmount(rr.amount ?? (resolvedItems.length === 1 ? attrs.amount : 0));
+      // OTA commission for the whole booking, split across its rooms by amount.
+      const bookingAmount = parseRevisionAmount(attrs.amount);
+      const otaCommission = attrs.ota_commission == null ? null
+        : Math.round(parseRevisionAmount(attrs.ota_commission) * (resolvedItems.length === 1 || !bookingAmount ? 1 : total / bookingAmount) * 100) / 100;
       const now = nowIso();
 
       const snap = await roomNights(db, room, property, checkIn, checkOut);
@@ -551,6 +555,7 @@ export async function processBookingRevision(db, services, revision, { outbox } 
           channex_system_id: attrs.system_id ?? null,
           channex_ota_name: otaLabel,
           ota_reservation_code: attrs.ota_reservation_code ?? existing.ota_reservation_code ?? null,
+          ota_commission: otaCommission,
           events: [...(existing.events ?? []), channexTimelineEvent(otaLabel, "modified", `${checkIn} → ${checkOut}`)],
           updated_at: now,
         });
@@ -577,6 +582,7 @@ export async function processBookingRevision(db, services, revision, { outbox } 
           channex_system_id: attrs.system_id ?? null,
           channex_ota_name: otaLabel,
           ota_reservation_code: attrs.ota_reservation_code ?? null,
+          ota_commission: otaCommission,
           check_in: checkIn,
           check_out: checkOut,
           guest,

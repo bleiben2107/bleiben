@@ -18,6 +18,7 @@ import {
   reconcileProperty,
   removeRule,
 } from "./manage.js";
+import { computeChannelAnalytics } from "./analytics.js";
 import { verifyChannexHmac } from "./model.js";
 import {
   createAriOutbox,
@@ -550,6 +551,23 @@ export function createChannexController(db, services = {}) {
     }),
 
     // ── Bookings: channel bookings with their change history ────────────────
+    analytics: handle(async (req, res) => {
+      const orgId = req.scope.org_id;
+      const iso = /^\d{4}-\d{2}-\d{2}$/;
+      const to = iso.test(String(req.query.to ?? "")) ? String(req.query.to) : addDays(todayStr(), 1);
+      const from = iso.test(String(req.query.from ?? "")) ? String(req.query.from) : addDays(to, -90);
+      if (from >= to) throw new InputError("Start date must be before end date");
+      if (Date.parse(to) - Date.parse(from) > 731 * 86400000) throw new InputError("Pick a range of two years or less");
+      const pid = req.query.property_id ? Number(req.query.property_id) : null;
+      const props = (await db.findDocs("properties", { org_id: orgId })).filter((p) => p.status !== "deleted" && (pid == null || p.id === pid));
+      if (pid != null && !props.length) throw new InputError("Property not found", 404);
+      const ids = new Set(props.map((p) => p.id));
+      const rooms = [];
+      for (const p of props) rooms.push(...(await db.findDocs("rooms", { property_id: p.id })));
+      const bookings = (await db.findDocs("bookings", { org_id: orgId })).filter((b) => ids.has(b.property_id));
+      return res.json({ configured: channex.configured, property_id: pid, ...computeChannelAnalytics(bookings, rooms, { from, to }) });
+    }),
+
     channelBookings: handle(async (req, res) => {
       const orgId = req.scope.org_id;
       const pid = req.query.property_id ? Number(req.query.property_id) : null;
