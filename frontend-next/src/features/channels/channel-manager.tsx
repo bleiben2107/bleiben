@@ -10,11 +10,12 @@ import { addDays, ymd } from "@/lib/dates";
 import { BookingsApi, money, parseYmd, prettyDate } from "../bookings/api";
 import { mediaUrl } from "@/lib/config";
 import { errorText } from "../bookings/dialogs";
+import { downloadText } from "@/lib/download";
 import { IcalChannels } from "./channels-screen";
 
 const BASE = "/api/channels/channex";
 
-type TabKey = "overview" | "channels" | "mapping" | "rooms" | "inventory" | "bookings" | "messages" | "reviews" | "rules" | "content" | "sync" | "ical";
+type TabKey = "overview" | "channels" | "mapping" | "rooms" | "inventory" | "bookings" | "messages" | "reviews" | "rules" | "content" | "sync" | "ical" | "analytics";
 type TabDef = { key: TabKey; label: string; icon: string; soon?: boolean };
 
 /** Every section of the channel manager, in one module (docs/channex/architecture.md §4). */
@@ -47,6 +48,7 @@ const GROUPS: { title: string; tabs: TabDef[] }[] = [
   {
     title: "Health",
     tabs: [
+      { key: "analytics", label: "Analytics", icon: "insights" },
       { key: "sync", label: "Sync log", icon: "sync_alt" },
       { key: "ical", label: "iCal links", icon: "link" },
     ],
@@ -104,7 +106,7 @@ export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; 
 
   const current = ALL_TABS.find((t) => t.key === tab)!;
   const property = properties?.find((p) => p.id === propertyId) ?? null;
-  const needsProperty = !["overview", "sync", "ical"].includes(tab);
+  const needsProperty = !["overview", "sync", "ical", "analytics"].includes(tab);
 
   // One tab bar for every screen size; groups are separated by a thin divider.
   const tabBar = (
@@ -130,6 +132,7 @@ export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; 
   else if (needsProperty && !property) body = <Empty icon="holiday_village" title="No properties yet" subtitle="Create and publish a property, then connect it to your channels here." />;
   else if (current.soon) body = <ComingSoon tab={current} />;
   else if (tab === "overview") body = <Overview api={api} onOpen={setTab} />;
+  else if (tab === "analytics") body = <Analytics api={api} properties={properties} />;
   else if (tab === "channels") body = <Channels api={api} property={property!} canWrite={canWrite} onChanged={loadProperties} />;
   else if (tab === "mapping") body = <Mapping api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
   else if (tab === "rooms") body = <RoomsRates api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
@@ -195,6 +198,159 @@ function useLoad<T>(fn: () => Promise<T>, deps: React.DependencyList) {
   }, [load]);
   return { data, error, load };
 }
+
+// ── Analytics ───────────────────────────────────────────────────────────────
+const RANGES: { key: string; label: string; range: () => [string, string] }[] = [
+  { key: "30", label: "Last 30 days", range: () => [ymd(addDays(new Date(), -29)), ymd(addDays(new Date(), 1))] },
+  { key: "90", label: "Last 90 days", range: () => [ymd(addDays(new Date(), -89)), ymd(addDays(new Date(), 1))] },
+  { key: "365", label: "Last 12 months", range: () => [ymd(addDays(new Date(), -364)), ymd(addDays(new Date(), 1))] },
+  { key: "next90", label: "Next 90 days (on the books)", range: () => [ymd(new Date()), ymd(addDays(new Date(), 90))] },
+];
+const CH_COLORS = ["#2f5d50", "#c8794a", "#4a7fc8", "#9a6bc0", "#c0a03a", "#5aa58a", "#b55a6a", "#777777"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const pct = (n: unknown) => `${Math.round(Number(n) * 100)}%`;
+
+function Analytics({ api, properties }: { api: ApiClient; properties: Json[] }) {
+  const [rangeKey, setRangeKey] = useState("90");
+  const [pid, setPid] = useState(0);
+  const [from, to] = RANGES.find((r) => r.key === rangeKey)!.range();
+  const { data, error, load } = useLoad(
+    () => api.get(`${BASE}/analytics?from=${from}&to=${to}${pid ? `&property_id=${pid}` : ""}`),
+    [api, from, to, pid],
+  );
+  const filters = (
+    <div className="row" style={{ gap: 10, flexWrap: "wrap", marginBottom: 12, paddingTop: 8, alignItems: "flex-end" }}>
+      <div style={{ width: 230 }}>
+        <SelectField label="Period" value={rangeKey} options={RANGES.map((r) => ({ value: r.key, label: r.label }))} onChange={setRangeKey} />
+      </div>
+      <div style={{ width: 260 }}>
+        <SelectField
+          label="Property"
+          value={pid}
+          options={[{ value: 0, label: "All properties" }, ...properties.map((p) => ({ value: Number(p.id), label: String(p.title) }))]}
+          onChange={setPid}
+        />
+      </div>
+      <div className="grow" />
+      {data && (data.channels as Json[]).length ? (
+        <Button small kind="outline" icon="download" onClick={() => exportCsv(data)}>
+          Export CSV
+        </Button>
+      ) : null}
+    </div>
+  );
+  if (error)
+    return (
+      <>
+        {filters}
+        <ErrorBox message={error} onRetry={load} />
+      </>
+    );
+  if (!data)
+    return (
+      <>
+        {filters}
+        <Loading />
+      </>
+    );
+  const t = data.totals as Json;
+  const channels = data.channels as Json[];
+  const months = data.months as Json[];
+  const color = (name: string) => CH_COLORS[Math.max(0, channels.findIndex((c) => c.channel === name)) % CH_COLORS.length];
+  const maxMonth = Math.max(1, ...months.map((m) => Number(m.revenue)));
+  return (
+    <div id="cm-analytics">
+      {filters}
+      <div className="cm-stats">
+        <Stat label="Revenue" value={money(Number(t.revenue))} icon="payments" />
+        <Stat label="After commission" value={money(Number(t.net))} icon="account_balance_wallet" />
+        <Stat label="Occupancy" value={pct(t.occupancy)} icon="hotel" />
+        <Stat label="Average nightly rate" value={money(Number(t.adr))} icon="sell" />
+        <Stat label="Cancellations" value={`${t.cancelled} of ${t.bookings}`} icon="event_busy" tone={Number(t.cancellation_rate) > 0.2 ? "warn" : undefined} />
+      </div>
+      {channels.length === 0 ? (
+        <Empty icon="insights" title="No stays in this period" subtitle="Bookings from your channels and direct bookings show here once guests stay." />
+      ) : (
+        <>
+          <div className="card cm-card" style={{ overflowX: "auto" }}>
+            <div className="cm-card-title">By channel</div>
+            <table className="cm-table" id="cm-analytics-table">
+              <thead>
+                <tr>
+                  <th>Channel</th>
+                  <th>Bookings</th>
+                  <th>Cancelled</th>
+                  <th>Nights</th>
+                  <th style={{ textAlign: "right" }}>Revenue</th>
+                  <th style={{ textAlign: "right" }}>Commission</th>
+                  <th style={{ textAlign: "right" }}>After commission</th>
+                  <th style={{ textAlign: "right" }}>Avg nightly</th>
+                  <th>Booked ahead</th>
+                  <th>Avg stay</th>
+                  <th>Share</th>
+                </tr>
+              </thead>
+              <tbody>
+                {channels.map((c) => (
+                  <tr key={c.channel}>
+                    <td style={{ fontWeight: 600, whiteSpace: "nowrap" }}>
+                      <span style={{ display: "inline-block", width: 10, height: 10, borderRadius: 3, background: color(c.channel), marginRight: 8 }} />
+                      {c.channel}
+                    </td>
+                    <td>{c.bookings}</td>
+                    <td>{c.cancelled ? `${c.cancelled} (${pct(c.cancellation_rate)})` : "0"}</td>
+                    <td>{c.nights}</td>
+                    <td style={{ textAlign: "right" }}>{money(Number(c.revenue))}</td>
+                    <td style={{ textAlign: "right" }}>{Number(c.commission) ? money(Number(c.commission)) : "—"}</td>
+                    <td style={{ textAlign: "right", fontWeight: 600 }}>{money(Number(c.net))}</td>
+                    <td style={{ textAlign: "right" }}>{money(Number(c.adr))}</td>
+                    <td>{`${Math.round(Number(c.avg_lead_days))} days`}</td>
+                    <td>{`${Number(c.avg_stay_nights).toFixed(1)} nights`}</td>
+                    <td>{pct(c.revenue_share)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>
+              Revenue and nights count stays inside the period. Commission is what the channel reports; direct bookings have none.
+            </div>
+          </div>
+          {months.length > 1 ? (
+            <div className="card cm-card" style={{ marginTop: 12 }}>
+              <div className="cm-card-title">Revenue by month</div>
+              <div style={{ display: "flex", alignItems: "flex-end", gap: 10, height: 180, padding: "8px 0" }}>
+                {months.map((m) => (
+                  <div
+                    key={m.month}
+                    style={{ flex: 1, minWidth: 28, display: "flex", flexDirection: "column", alignItems: "center", gap: 4, height: "100%" }}
+                    title={`${m.month}: ${money(Number(m.revenue))}`}
+                  >
+                    <div style={{ flex: 1, width: "100%", display: "flex", flexDirection: "column-reverse" }}>
+                      {Object.entries(m.by_channel as Record<string, number>).map(([ch, v]) => (
+                        <div key={ch} style={{ height: `${(v / maxMonth) * 100}%`, background: color(ch), borderRadius: 2 }} />
+                      ))}
+                    </div>
+                    <div className="muted" style={{ fontSize: 11.5 }}>{MONTHS[Number(String(m.month).slice(5, 7)) - 1]}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function exportCsv(data: Json) {
+  const head = ["Channel", "Bookings", "Cancelled", "Cancellation rate", "Nights", "Revenue", "Commission", "After commission", "Avg nightly rate", "Avg days booked ahead", "Avg stay (nights)", "Revenue share"];
+  const rows: unknown[][] = (data.channels as Json[]).map((c) => [c.channel, c.bookings, c.cancelled, c.cancellation_rate, c.nights, c.revenue, c.commission, c.net, c.adr, c.avg_lead_days, c.avg_stay_nights, c.revenue_share]);
+  const t = data.totals as Json;
+  rows.push(["Total", t.bookings, t.cancelled, t.cancellation_rate, t.nights, t.revenue, t.commission, t.net, t.adr, "", "", 1]);
+  const csv = [head, ...rows].map((r) => r.map((v) => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",")).join("\r\n");
+  downloadText(`bleiben-channel-analytics-${data.from}-to-${data.to}.csv`, csv);
+}
+
 
 // ── Overview ────────────────────────────────────────────────────────────────
 function Overview({ api, onOpen }: { api: ApiClient; onOpen: (t: TabKey) => void }) {
