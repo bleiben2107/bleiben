@@ -50,6 +50,73 @@ const CHANNEX_SCREENS = { channels: "/channels", inventory: "/inventory", messag
 /**
  * Express controller for Channex API endpoints and signed webhook callbacks.
  */
+const REQUEST_EVENTS = ["reservation_request", "inquiry", "alteration_request"];
+const DECLINE_REASONS = ["dates_not_available", "not_a_good_fit", "waiting_for_better_reservation", "not_comfortable", "other"];
+const dataOf = (res) => res?.data ?? null;
+const listOf = (res) => (Array.isArray(res?.data) ? res.data : []);
+const relId = (resource, name) => resource?.relationships?.[name]?.data?.id ?? null;
+
+/** Airbnb booking request / inquiry / alteration request → what the host sees. */
+function publicRequest(ev) {
+  const a = ev?.attributes ?? {};
+  const p = a.payload ?? {};
+  const bms = p.bms ?? {};
+  const d = p.booking_details ?? {};
+  const room = Array.isArray(bms.rooms) ? bms.rooms[0] ?? {} : {};
+  const occupancy = bms.occupancy ?? room.occupancy ?? {};
+  const guestName = d.guest_name || [bms.customer?.name, bms.customer?.surname].filter(Boolean).join(" ") || "Guest";
+  return {
+    id: ev.id ?? a.id,
+    kind: a.event,
+    channel: bms.ota_name || "Airbnb",
+    guest_name: guestName,
+    check_in: d.checkin_date || bms.arrival_date || room.checkin_date || null,
+    check_out: d.checkout_date || bms.departure_date || room.checkout_date || null,
+    guests: d.number_of_guests ?? (Number(occupancy.adults ?? 0) + Number(occupancy.children ?? 0) || null),
+    amount: Number(d.payout_amount ?? bms.amount ?? 0) || null,
+    currency: d.currency || bms.currency || null,
+    reply_by: d.non_response_at || null,
+    resolved: Boolean(p.resolved),
+    resolution: p.resolution ?? null,
+    message_thread_id: p.message_thread_id ?? null,
+    received_at: a.inserted_at ?? null,
+  };
+}
+
+function publicThread(t, bookingByChannexId) {
+  const a = t?.attributes ?? {};
+  const channexBookingId = relId(t, "booking");
+  const local = channexBookingId ? bookingByChannexId.get(channexBookingId) : null;
+  return {
+    id: t.id,
+    title: a.title || "Guest",
+    channel: a.provider || "",
+    last_message: typeof a.last_message === "object" && a.last_message ? a.last_message.message ?? "" : a.last_message ?? "",
+    last_message_at: a.last_message_received_at ?? a.updated_at ?? null,
+    message_count: a.message_count ?? 0,
+    closed: Boolean(a.is_closed),
+    booking: local ? { id: local.id, code: local.code, check_in: local.check_in, check_out: local.check_out } : null,
+  };
+}
+
+function publicReview(rv) {
+  const a = rv?.attributes ?? {};
+  return {
+    id: rv.id ?? a.id,
+    channel: a.ota || "",
+    guest_name: a.guest_name || a.reviewer_name || "Guest",
+    score: a.overall_score != null ? Number(a.overall_score) : null,
+    content: a.content ?? "",
+    reply: a.reply ?? null,
+    replied: Boolean(a.is_replied),
+    hidden: Boolean(a.is_hidden),
+    scores: Array.isArray(a.scores) ? a.scores.map((s) => ({ category: s.category, score: Number(s.score ?? s.rating ?? 0) })) : [],
+    reservation_code: a.ota_reservation_id ?? null,
+    received_at: a.received_at ?? a.inserted_at ?? null,
+    can_review_guest: String(a.ota || "").toLowerCase().includes("airbnb"),
+  };
+}
+
 export function createChannexController(db, services = {}) {
   const fetchImpl = services.fetch ?? fetch;
   const channex = services.channex ?? createChannexClient({ fetchImpl });
@@ -69,6 +136,27 @@ export function createChannexController(db, services = {}) {
   function requireConfigured() {
     if (!channex.configured) throw new InputError("Channex API key is not configured", 503);
   }
+
+  /** The org's property, connected to channels (for live channel data). */
+  async function connectedProperty(req, propertyId) {
+    const property = await db.findDoc("properties", { id: Number(propertyId), org_id: req.scope.org_id });
+    if (!property || property.status === "deleted") throw new InputError("Property not found", 404);
+    return property;
+  }
+
+  /** Throws 404 unless the channel resource belongs to one of this org's properties. */
+  async function assertOwnChannexProperty(req, channexPropertyId) {
+    const property = channexPropertyId ? await db.findDoc("properties", { channex_property_id: channexPropertyId }) : null;
+    if (!property || property.org_id !== req.scope.org_id || property.status === "deleted") throw new InputError("Not found", 404);
+    return property;
+  }
+
+  const cleanText = (v, max = 2000) => {
+    const t = String(v ?? "").trim();
+    if (!t) throw new InputError("Write a message first");
+    if (t.length > max) throw new InputError(`Keep it under ${max} characters`);
+    return t;
+  };
 
   return {
     getStatus: handle(async (_req, res) => {
@@ -396,6 +484,197 @@ export function createChannexController(db, services = {}) {
         to,
         rooms: out,
       });
+    }),
+
+    // ── Bookings: channel bookings with their change history ────────────────
+    channelBookings: handle(async (req, res) => {
+      const orgId = req.scope.org_id;
+      const pid = req.query.property_id ? Number(req.query.property_id) : null;
+      const q = String(req.query.q ?? "").trim().toLowerCase();
+      const status = String(req.query.status ?? "");
+      const props = new Map((await db.findDocs("properties", { org_id: orgId })).map((p) => [p.id, p]));
+      const rooms = new Map();
+      for (const p of props.values()) for (const r of await db.findDocs("rooms", { property_id: p.id })) rooms.set(r.id, r);
+      const all = (await db.findDocs("bookings", { org_id: orgId }))
+        .filter((b) => b.channex_ota_name || b.channex_booking_id)
+        .filter((b) => pid == null || b.property_id === pid)
+        .filter((b) => !status || (status === "cancelled" ? b.status === "cancelled" : status === "upcoming" ? b.status !== "cancelled" && b.check_out >= todayStr() : status === "past" ? b.check_out < todayStr() : true))
+        .filter((b) => !q || [b.code, b.ota_reservation_code, b.guest?.name, b.guest?.email].join(" ").toLowerCase().includes(q))
+        .sort((a, b) => (b.check_in || "").localeCompare(a.check_in || "") || b.id - a.id);
+      const items = all.slice(0, 200).map((b) => ({
+        id: b.id,
+        code: b.code,
+        channel: b.channex_ota_name || "",
+        ota_code: b.ota_reservation_code ?? null,
+        status: b.status,
+        guest_name: b.guest?.name ?? "",
+        guests: (b.adults ?? 1) + (b.children ?? 0),
+        property: props.get(b.property_id)?.title ?? "",
+        room: rooms.get(b.room_id)?.name ?? "",
+        check_in: b.check_in,
+        check_out: b.check_out,
+        total: b.total ?? 0,
+        changes: (b.events ?? []).length,
+        updated_at: b.updated_at,
+        history: (b.events ?? []).slice(-20).reverse().map((e) => ({ at: e.at, by: String(e.by ?? "").replace(/\s*\(Channex\)/, ""), action: e.action, detail: e.detail ?? "" })),
+      }));
+      return res.json({ configured: channex.configured, total: all.length, bookings: items });
+    }),
+
+    // ── Airbnb booking requests, inquiries, alteration requests ─────────────
+    listRequests: handle(async (req, res) => {
+      if (!channex.configured) return res.json({ configured: false, requests: [] });
+      const property = await connectedProperty(req, req.query.property_id);
+      if (!property.channex_property_id) return res.json({ configured: true, connected: false, requests: [] });
+      const out = [];
+      for (const event of REQUEST_EVENTS) {
+        const list = await channex.listLiveFeed({ "filter[event]": event, "filter[property_id]": property.channex_property_id, "pagination[limit]": 50 });
+        out.push(...listOf(list).map(publicRequest));
+      }
+      const pending = out.filter((r) => !r.resolved).sort((a, b) => String(a.reply_by || a.received_at).localeCompare(String(b.reply_by || b.received_at)));
+      const recent = out.filter((r) => r.resolved).sort((a, b) => String(b.received_at).localeCompare(String(a.received_at))).slice(0, 20);
+      return res.json({ configured: true, connected: true, requests: pending, recent });
+    }),
+
+    resolveRequest: handle(async (req, res) => {
+      requireConfigured();
+      const ev = dataOf(await channex.getLiveFeedEvent(req.params.eventId));
+      const a = ev?.attributes ?? {};
+      await assertOwnChannexProperty(req, a.property_id);
+      if (!REQUEST_EVENTS.includes(a.event)) throw new InputError("This item can't be answered here", 422);
+      if (a.payload?.resolved) throw new InputError("This request was already answered", 409);
+      const action = String(req.body?.action ?? "");
+      let resolution;
+      if (a.event === "reservation_request") {
+        if (action === "accept") resolution = { accept: true };
+        else if (action === "decline") {
+          const reason = DECLINE_REASONS.includes(req.body?.reason) ? req.body.reason : "other";
+          resolution = {
+            accept: false,
+            reason,
+            decline_message_to_guest: cleanText(req.body?.message_to_guest, 1000),
+            ...(req.body?.message_to_airbnb ? { decline_message_to_airbnb: String(req.body.message_to_airbnb).slice(0, 1000) } : {}),
+          };
+        }
+      } else if (a.event === "inquiry") {
+        if (action === "preapprove") resolution = { type: "preapproval", block_instant_booking: req.body?.block_instant_booking !== false };
+        else if (action === "special_offer") {
+          const price = Number(req.body?.total_price);
+          if (!(price > 0)) throw new InputError("Enter the total price for the offer");
+          resolution = { type: "special_offer", total_price: price };
+        }
+      } else if (a.event === "alteration_request" && ["accept", "decline"].includes(action)) {
+        resolution = { accept: action };
+      }
+      if (!resolution) throw new InputError("Choose what to do with this request");
+      const updated = dataOf(await channex.resolveLiveFeedEvent(req.params.eventId, resolution));
+      // An accepted request arrives as a normal booking; pull it now rather than waiting.
+      if (a.event === "reservation_request" && action === "accept") {
+        await pullAndAckBookingRevisions(db, channex, services, { outbox, propertyId: a.property_id }).catch(() => null);
+      }
+      return res.json({ request: publicRequest(updated ?? ev) });
+    }),
+
+    // ── Messages ────────────────────────────────────────────────────────────
+    listThreads: handle(async (req, res) => {
+      if (!channex.configured) return res.json({ configured: false, threads: [] });
+      const property = await connectedProperty(req, req.query.property_id);
+      if (!property.channex_property_id) return res.json({ configured: true, connected: false, threads: [] });
+      const page = Math.max(1, Number(req.query.page) || 1);
+      const list = await channex.listMessageThreads({
+        "filter[property_id]": property.channex_property_id,
+        "order[last_message_received_at]": "desc",
+        "pagination[page]": page,
+        "pagination[limit]": 30,
+      });
+      const bookings = new Map((await db.findDocs("bookings", { property_id: property.id })).filter((b) => b.channex_booking_id).map((b) => [b.channex_booking_id, b]));
+      return res.json({ configured: true, connected: true, page, total: list?.meta?.total ?? null, threads: listOf(list).map((t) => publicThread(t, bookings)) });
+    }),
+
+    threadMessages: handle(async (req, res) => {
+      requireConfigured();
+      const thread = dataOf(await channex.getMessageThread(req.params.threadId));
+      const property = await assertOwnChannexProperty(req, relId(thread, "property"));
+      const list = await channex.listThreadMessages(req.params.threadId, { "order[inserted_at]": "asc", "pagination[limit]": 100 });
+      const origin = channex.baseUrl.replace(/\/api\/v1$/, "");
+      const bookings = new Map((await db.findDocs("bookings", { property_id: property.id })).filter((b) => b.channex_booking_id).map((b) => [b.channex_booking_id, b]));
+      return res.json({
+        thread: publicThread(thread, bookings),
+        messages: listOf(list).map((m) => {
+          const a = m.attributes ?? {};
+          return {
+            id: m.id,
+            text: a.message ?? "",
+            sender: a.sender === "property" ? "host" : a.sender === "guest" ? "guest" : "system",
+            at: a.inserted_at ?? null,
+            attachments: (Array.isArray(a.attachments) ? a.attachments : []).map((u) => (String(u).startsWith("/") ? origin + u : String(u))),
+          };
+        }),
+      });
+    }),
+
+    replyToThread: handle(async (req, res) => {
+      requireConfigured();
+      const text = cleanText(req.body?.text);
+      const thread = dataOf(await channex.getMessageThread(req.params.threadId));
+      await assertOwnChannexProperty(req, relId(thread, "property"));
+      const sent = dataOf(await channex.sendThreadMessage(req.params.threadId, text));
+      return res.json({ message: { id: sent?.id ?? null, text, sender: "host", at: sent?.attributes?.inserted_at ?? nowIso(), attachments: [] } });
+    }),
+
+    closeThread: handle(async (req, res) => {
+      requireConfigured();
+      const thread = dataOf(await channex.getMessageThread(req.params.threadId));
+      await assertOwnChannexProperty(req, relId(thread, "property"));
+      await channex.closeMessageThread(req.params.threadId);
+      return res.json({ closed: true });
+    }),
+
+    // ── Reviews ─────────────────────────────────────────────────────────────
+    listReviews: handle(async (req, res) => {
+      if (!channex.configured) return res.json({ configured: false, reviews: [] });
+      const property = await connectedProperty(req, req.query.property_id);
+      if (!property.channex_property_id) return res.json({ configured: true, connected: false, reviews: [] });
+      const list = await channex.listReviews({ "filter[property_id]": property.channex_property_id, "order[received_at]": "desc", "pagination[limit]": 50 });
+      const reviews = listOf(list).map(publicReview);
+      const scored = reviews.filter((r) => r.score != null);
+      return res.json({
+        configured: true,
+        connected: true,
+        total: list?.meta?.total ?? reviews.length,
+        average: scored.length ? Math.round((scored.reduce((s, r) => s + r.score, 0) / scored.length) * 10) / 10 : null,
+        unanswered: reviews.filter((r) => !r.replied).length,
+        reviews,
+      });
+    }),
+
+    replyToReview: handle(async (req, res) => {
+      requireConfigured();
+      const text = cleanText(req.body?.text, 1000);
+      const review = dataOf(await channex.getReview(req.params.reviewId));
+      await assertOwnChannexProperty(req, relId(review, "property") ?? review?.attributes?.property_id);
+      const updated = dataOf(await channex.replyToReview(req.params.reviewId, text));
+      return res.json({ review: publicReview(updated ?? { ...review, attributes: { ...review.attributes, reply: text, is_replied: true } }) });
+    }),
+
+    reviewGuest: handle(async (req, res) => {
+      requireConfigured();
+      const review = dataOf(await channex.getReview(req.params.reviewId));
+      await assertOwnChannexProperty(req, relId(review, "property") ?? review?.attributes?.property_id);
+      if (!String(review?.attributes?.ota ?? "").toLowerCase().includes("airbnb")) throw new InputError("Guest reviews are only for Airbnb stays", 422);
+      const body = req.body ?? {};
+      const scores = ["cleanliness", "communication", "respect_house_rules"].map((category) => {
+        const rating = Number(body.scores?.[category]);
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new InputError("Rate each category from 1 to 5 stars");
+        return { category, rating };
+      });
+      await channex.sendGuestReview(req.params.reviewId, {
+        scores,
+        public_review: cleanText(body.public_review, 1000),
+        ...(body.private_review ? { private_review: String(body.private_review).slice(0, 1000) } : {}),
+        is_reviewee_recommended: body.recommend !== false,
+      });
+      return res.json({ sent: true });
     }),
 
     syncLog: handle(async (req, res) => {

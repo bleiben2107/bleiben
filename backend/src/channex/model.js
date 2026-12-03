@@ -220,7 +220,7 @@ export function parseRevisionAmount(raw) {
 }
 
 export function channexTimelineEvent(otaLabel, action, detail = "") {
-  return { at: nowIso(), by: `${otaLabel} (Channex)`, action, detail };
+  return { at: nowIso(), by: otaLabel, action, detail };
 }
 
 export async function recordChannexOverbooking(db, services, property, room, booking, conflictDates) {

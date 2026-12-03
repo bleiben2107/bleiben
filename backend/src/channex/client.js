@@ -187,6 +187,45 @@ export function createChannexClient({
         body: { one_time_token: { property_id: propertyId, ...(groupId ? { group_id: groupId } : {}), username } },
       });
     },
+    // Airbnb booking requests, inquiries and alteration requests (live feed).
+    listLiveFeed(query) {
+      return request("GET", "/live_feed", { query });
+    },
+    getLiveFeedEvent(id) {
+      return request("GET", `/live_feed/${id}`);
+    },
+    resolveLiveFeedEvent(id, resolution) {
+      return request("POST", `/live_feed/${id}/resolve`, { body: { resolution } });
+    },
+    // Guest messages.
+    listMessageThreads(query) {
+      return request("GET", "/message_threads", { query });
+    },
+    getMessageThread(id) {
+      return request("GET", `/message_threads/${id}`);
+    },
+    listThreadMessages(id, query) {
+      return request("GET", `/message_threads/${id}/messages`, { query });
+    },
+    sendThreadMessage(id, text) {
+      return request("POST", `/message_threads/${id}/messages`, { body: { message: { message: text } } });
+    },
+    closeMessageThread(id) {
+      return request("POST", `/message_threads/${id}/close`);
+    },
+    // Reviews.
+    listReviews(query) {
+      return request("GET", "/reviews", { query });
+    },
+    getReview(id) {
+      return request("GET", `/reviews/${id}`);
+    },
+    replyToReview(id, text) {
+      return request("POST", `/reviews/${id}/reply`, { body: { reply: { reply: text } } });
+    },
+    sendGuestReview(id, review) {
+      return request("POST", `/reviews/${id}/guest_review`, { body: { review } });
+    },
     listWebhooks(query) {
       return request("GET", "/webhooks", { query });
     },

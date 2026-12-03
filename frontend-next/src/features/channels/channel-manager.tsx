@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useApp } from "@/components/app-provider";
-import { Button, Empty, ErrorBox, Icon, IconButton, Loading, SelectField, useWidth } from "@/components/ui";
+import { Button, Chip, Empty, ErrorBox, Icon, IconButton, Loading, SelectField, TextField, useWidth } from "@/components/ui";
 import type { ApiClient, Json } from "@/lib/api";
 import type { Membership } from "@/lib/auth";
 import { addDays, ymd } from "@/lib/dates";
@@ -38,9 +38,9 @@ const GROUPS: { title: string; tabs: TabDef[] }[] = [
   {
     title: "Guests",
     tabs: [
-      { key: "bookings", label: "Bookings", icon: "luggage", soon: true },
+      { key: "bookings", label: "Bookings", icon: "luggage" },
       { key: "messages", label: "Messages", icon: "forum" },
-      { key: "reviews", label: "Reviews", icon: "reviews", soon: true },
+      { key: "reviews", label: "Reviews", icon: "reviews" },
     ],
   },
   {
@@ -133,7 +133,9 @@ export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; 
   else if (tab === "mapping") body = <Mapping api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
   else if (tab === "rooms") body = <RoomsRates api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
   else if (tab === "inventory") body = <Inventory api={api} property={property!} />;
-  else if (tab === "messages") body = <Embedded api={api} property={property!} screen="messages" canWrite={canWrite} title="Guest messages from your channels" text="Chat with Airbnb and Booking.com guests without leaving Bleiben." />;
+  else if (tab === "bookings") body = <ChannelBookings api={api} property={property!} canWrite={canWrite} />;
+  else if (tab === "messages") body = <Messages api={api} property={property!} canWrite={canWrite} />;
+  else if (tab === "reviews") body = <Reviews api={api} property={property!} canWrite={canWrite} />;
   else body = <SyncLog api={api} propertyId={null} canWrite={canWrite} />;
 
   return (
@@ -699,44 +701,533 @@ function Inventory({ api, property }: { api: ApiClient; property: Json }) {
   );
 }
 
-// ── Embedded screens (Messages) ─────────────────────────────────────────────
-function Embedded({ api, property, screen, title, text, canWrite }: { api: ApiClient; property: Json; screen: "inventory" | "messages"; title: string; text: string; canWrite: boolean }) {
+// ── Bookings: requests waiting for an answer + channel bookings ─────────────
+const REQUEST_LABEL: Record<string, string> = {
+  reservation_request: "Booking request",
+  inquiry: "Inquiry",
+  alteration_request: "Change request",
+};
+const DECLINE_REASONS: { value: string; label: string }[] = [
+  { value: "dates_not_available", label: "Dates aren't available" },
+  { value: "not_a_good_fit", label: "Not a good fit for the space" },
+  { value: "waiting_for_better_reservation", label: "Waiting for a better match" },
+  { value: "not_comfortable", label: "Not comfortable with this request" },
+  { value: "other", label: "Other" },
+];
+
+function stayText(r: Json) {
+  if (!r.check_in || !r.check_out) return "";
+  const n = Math.round((Date.parse(r.check_out) - Date.parse(r.check_in)) / 86400000);
+  return `${prettyDate(r.check_in)} → ${prettyDate(r.check_out)} · ${n} night${n === 1 ? "" : "s"}`;
+}
+
+function DeclineDialog({ close }: { close: (v?: Json) => void }) {
+  const [reason, setReason] = useState(DECLINE_REASONS[0].value);
+  const [message, setMessage] = useState("");
+  return (
+    <>
+      <div className="dialog-title">Decline request</div>
+      <div className="dialog-body col" style={{ gap: 12 }}>
+        <SelectField label="Reason" value={reason} options={DECLINE_REASONS} onChange={setReason} />
+        <TextField id="decline-message" label="Message to the guest" value={message} onChange={setMessage} multiline rows={3} />
+        <div className="muted" style={{ fontSize: 12.5 }}>Declining can&apos;t be undone.</div>
+      </div>
+      <div className="dialog-actions">
+        <Button kind="text" onClick={() => close()}>
+          Back
+        </Button>
+        <Button kind="text" id="decline-send" onClick={() => (message.trim() ? close({ reason, message_to_guest: message.trim() }) : undefined)} disabled={!message.trim()}>
+          Decline
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function OfferDialog({ suggested, close }: { suggested: number | null; close: (v?: number) => void }) {
+  const [price, setPrice] = useState(suggested ? String(Math.round(suggested)) : "");
+  return (
+    <>
+      <div className="dialog-title">Send a special offer</div>
+      <div className="dialog-body col" style={{ gap: 12 }}>
+        <TextField id="offer-price" label="Total price for the stay" value={price} onChange={setPrice} inputMode="decimal" />
+        <div className="muted" style={{ fontSize: 12.5 }}>The guest can book at this price for these dates.</div>
+      </div>
+      <div className="dialog-actions">
+        <Button kind="text" onClick={() => close()}>
+          Back
+        </Button>
+        <Button kind="text" id="offer-send" onClick={() => (parseFloat(price) > 0 ? close(parseFloat(price)) : undefined)}>
+          Send offer
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function RequestCard({ r, canWrite, busy, onResolve }: { r: Json; canWrite: boolean; busy: boolean; onResolve: (r: Json, action: string) => void }) {
+  return (
+    <div className="card cm-request">
+      <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+        <ChannelMark code="ABB" />
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <span style={{ fontWeight: 700 }}>{r.guest_name}</span>
+            <Pill tone={r.kind === "reservation_request" ? "warn" : "idle"}>{REQUEST_LABEL[r.kind] ?? r.kind}</Pill>
+          </div>
+          <div className="muted" style={{ fontSize: 13.5 }}>
+            {[stayText(r), r.guests ? `${r.guests} guest${r.guests === 1 ? "" : "s"}` : "", r.amount ? `${money(r.amount)}${r.currency && r.currency !== "INR" ? ` ${r.currency}` : ""}` : ""].filter(Boolean).join(" · ")}
+          </div>
+          {r.reply_by ? <div style={{ fontSize: 12.5, color: "var(--warning-ink)", marginTop: 2 }}>{`Reply by ${new Date(r.reply_by).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}`}</div> : null}
+        </div>
+      </div>
+      {canWrite ? (
+        <div className="row" style={{ gap: 8, marginTop: 12, flexWrap: "wrap" }}>
+          {r.kind === "inquiry" ? (
+            <>
+              <Button small disabled={busy} onClick={() => onResolve(r, "preapprove")}>
+                Pre-approve
+              </Button>
+              <Button small kind="outline" disabled={busy} onClick={() => onResolve(r, "special_offer")}>
+                Special offer
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button small disabled={busy} onClick={() => onResolve(r, "accept")}>
+                Accept
+              </Button>
+              <Button small kind="outline" disabled={busy} onClick={() => onResolve(r, "decline")}>
+                Decline
+              </Button>
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ChannelBookings({ api, property, canWrite }: { api: ApiClient; property: Json; canWrite: boolean }) {
   const app = useApp();
-  const [url, setUrl] = useState<string | null>(null);
+  const [status, setStatus] = useState("upcoming");
+  const [q, setQ] = useState("");
+  const [open, setOpen] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
-  const [configured, setConfigured] = useState<boolean | null>(null);
-  useEffect(() => {
-    api.get(`${BASE}/overview`).then((o) => setConfigured(Boolean(o.configured))).catch(() => setConfigured(false));
-  }, [api]);
-  const open = async () => {
+  const requests = useLoad(() => api.get(`${BASE}/requests?property_id=${property.id}`), [api, property.id]);
+  const list = useLoad(() => api.get(`${BASE}/bookings?property_id=${property.id}&status=${status}&q=${encodeURIComponent(q.trim())}`), [api, property.id, status, q]);
+
+  const resolve = async (r: Json, action: string) => {
+    let body: Json = { action };
+    if (action === "decline") {
+      const v = await app.openDialog<Json>((c) => <DeclineDialog close={c} />, { width: 480 });
+      if (!v) return;
+      body = { ...body, ...v };
+    } else if (action === "special_offer") {
+      const v = await app.openDialog<number>((c) => <OfferDialog suggested={r.amount} close={c} />, { width: 420 });
+      if (!v) return;
+      body.total_price = v;
+    } else if (action === "accept") {
+      const ok = await app.confirm({ title: `Accept ${r.guest_name}'s request?`, message: `${stayText(r)}. The booking is confirmed on the channel and added to Reservations.`, confirm: "Accept" });
+      if (!ok) return;
+    }
     setBusy(true);
     try {
-      const r = await api.post(`${BASE}/connect-session`, { property_id: Number(property.id), screen });
-      setUrl(String(r.url));
+      await api.post(`${BASE}/requests/${r.id}/resolve`, body);
+      app.snack({ accept: "Request accepted", decline: "Request declined", preapprove: "Guest pre-approved", special_offer: "Offer sent" }[action] ?? "Done");
+      requests.load();
+      list.load();
     } catch (e) {
       app.snack(errorText(e));
     } finally {
       setBusy(false);
     }
   };
-  if (configured == null) return <Loading />;
-  if (!configured) return <NotConfigured />;
-  if (url) return <iframe className="cm-frame" src={url} title={title} />;
-  if (!property.connected)
-    return <Empty icon={screen === "inventory" ? "calendar_view_month" : "forum"} title="Not on any channel yet" subtitle="Connect a channel in the Channels tab first." />;
+
+  const reqData = requests.data;
+  const pending = (reqData?.requests as Json[]) ?? [];
+  const rows = (list.data?.bookings as Json[]) ?? [];
   return (
-    <Empty
-      icon={screen === "inventory" ? "calendar_view_month" : "forum"}
-      title={title}
-      subtitle={text}
-      action={
-        canWrite || screen === "inventory" ? (
-          <Button busy={busy} onClick={open}>
-            {screen === "inventory" ? "Open inventory" : "Open messages"}
+    <div className="col" style={{ gap: 16 }}>
+      {reqData && reqData.configured === false ? <NotConfigured /> : null}
+      {requests.error ? <ErrorBox message={requests.error} onRetry={requests.load} /> : null}
+      {pending.length ? (
+        <div className="col" style={{ gap: 10 }}>
+          <div style={{ fontWeight: 700 }}>{`Waiting for your answer (${pending.length})`}</div>
+          <div className="cm-requests">
+            {pending.map((r) => (
+              <RequestCard key={r.id} r={r} canWrite={canWrite} busy={busy} onResolve={resolve} />
+            ))}
+          </div>
+        </div>
+      ) : null}
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        {[
+          ["upcoming", "Upcoming"],
+          ["past", "Past"],
+          ["cancelled", "Cancelled"],
+          ["", "All"],
+        ].map(([k, label]) => (
+          <Chip key={k} selected={status === k} onClick={() => setStatus(k)}>
+            {label}
+          </Chip>
+        ))}
+        <div className="grow" />
+        <div style={{ width: 260 }}>
+          <TextField dense label="Search guest or code" value={q} onChange={setQ} />
+        </div>
+      </div>
+      {list.error ? (
+        <ErrorBox message={list.error} onRetry={list.load} />
+      ) : !list.data ? (
+        <Loading />
+      ) : rows.length === 0 ? (
+        <Empty icon="luggage" title="No channel bookings here" subtitle="Bookings from Airbnb, Booking.com and other channels appear here, with every change they've had." />
+      ) : (
+        <div className="card" style={{ overflowX: "auto" }}>
+          <table className="cm-table">
+            <thead>
+              <tr>
+                <th>Guest</th>
+                <th>Channel</th>
+                <th>Stay</th>
+                <th>Room</th>
+                <th>Total</th>
+                <th>Status</th>
+                <th>Changes</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((b) => (
+                <React.Fragment key={b.id}>
+                  <tr className="cm-click" onClick={() => setOpen(open === b.id ? null : b.id)}>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{b.guest_name || "Guest"}</div>
+                      <div className="muted" style={{ fontSize: 12.5 }}>{[b.ota_code, b.code].filter(Boolean).join(" · ")}</div>
+                    </td>
+                    <td>{b.channel}</td>
+                    <td>{`${prettyDate(b.check_in)} → ${prettyDate(b.check_out)}`}</td>
+                    <td>{b.room}</td>
+                    <td>{money(b.total)}</td>
+                    <td>{b.status === "cancelled" ? <Pill tone="bad">Cancelled</Pill> : b.check_out < ymd(new Date()) ? <Pill tone="idle">Stayed</Pill> : <Pill tone="ok">Confirmed</Pill>}</td>
+                    <td>
+                      <span className="row" style={{ gap: 4 }}>
+                        {b.changes}
+                        <Icon name={open === b.id ? "expand_less" : "expand_more"} size={18} color="var(--muted)" />
+                      </span>
+                    </td>
+                  </tr>
+                  {open === b.id ? (
+                    <tr>
+                      <td colSpan={7} style={{ background: "var(--canvas)" }}>
+                        <div className="cm-history">
+                          {((b.history as Json[]) ?? []).map((e, i) => (
+                            <div key={i} className="cm-history-item">
+                              <span className="cm-history-dot" />
+                              <div>
+                                <div style={{ fontWeight: 600, textTransform: "capitalize" }}>{`${e.action} · ${e.by}`}</div>
+                                <div className="muted" style={{ fontSize: 12.5 }}>{[e.detail, ago(e.at)].filter(Boolean).join(" · ")}</div>
+                              </div>
+                            </div>
+                          ))}
+                          {((b.history as Json[]) ?? []).length === 0 ? <div className="muted">No changes recorded.</div> : null}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                </React.Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Messages: guest conversations from every channel ────────────────────────
+function Messages({ api, property, canWrite }: { api: ApiClient; property: Json; canWrite: boolean }) {
+  const app = useApp();
+  const wide = useWidth() >= 900;
+  const [active, setActive] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [sending, setSending] = useState(false);
+  const threads = useLoad(() => api.get(`${BASE}/threads?property_id=${property.id}`), [api, property.id]);
+  const convo = useLoad(() => (active ? api.get(`${BASE}/threads/${active}/messages`) : Promise.resolve(null)), [api, active]);
+
+  useEffect(() => {
+    const el = document.getElementById("cm-convo-end");
+    el?.scrollIntoView({ block: "end" });
+  }, [convo.data]);
+
+  if (threads.error) return <ErrorBox message={threads.error} onRetry={threads.load} />;
+  if (!threads.data) return <Loading />;
+  if (threads.data.configured === false) return <NotConfigured />;
+  if (threads.data.connected === false) return <Empty icon="forum" title="Not on any channel yet" subtitle="Connect a channel in the Channels tab. Guest messages from Airbnb and Booking.com then appear here." />;
+  const list = (threads.data.threads as Json[]) ?? [];
+  if (list.length === 0) return <Empty icon="forum" title="No guest messages yet" subtitle="Messages from your channel guests appear here, and your replies go back to the same channel." />;
+
+  const send = async () => {
+    if (!active || !text.trim()) return;
+    setSending(true);
+    try {
+      await api.post(`${BASE}/threads/${active}/messages`, { text: text.trim() });
+      setText("");
+      convo.load();
+      threads.load();
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setSending(false);
+    }
+  };
+  const closeThread = async () => {
+    if (!active) return;
+    if (!(await app.confirm({ title: "Close this conversation?", message: "It moves out of your open conversations. The guest can still write again.", confirm: "Close" }))) return;
+    try {
+      await api.post(`${BASE}/threads/${active}/close`, {});
+      app.snack("Conversation closed");
+      threads.load();
+      convo.load();
+    } catch (e) {
+      app.snack(errorText(e));
+    }
+  };
+
+  const listPane = (
+    <div className="cm-threads">
+      {list.map((t) => (
+        <button key={t.id} className={`cm-thread${active === t.id ? " active" : ""}`} onClick={() => setActive(t.id)}>
+          <div className="row" style={{ gap: 8 }}>
+            <span className="grow ellipsis" style={{ fontWeight: 600 }}>{t.title}</span>
+            <span className="muted" style={{ fontSize: 12 }}>{ago(t.last_message_at)}</span>
+          </div>
+          <div className="row" style={{ gap: 6 }}>
+            <span className="grow ellipsis muted" style={{ fontSize: 13 }}>{t.last_message || "—"}</span>
+            {t.closed ? <Pill tone="idle">Closed</Pill> : null}
+          </div>
+          <div style={{ fontSize: 12, color: "var(--hint)" }}>{[t.channel, t.booking ? `${prettyDate(t.booking.check_in)} → ${prettyDate(t.booking.check_out)}` : ""].filter(Boolean).join(" · ")}</div>
+        </button>
+      ))}
+    </div>
+  );
+
+  const thread = convo.data?.thread as Json | undefined;
+  const messages = (convo.data?.messages as Json[]) ?? [];
+  const convoPane = !active ? (
+    <Empty icon="chat" title="Pick a conversation" subtitle="Replies go back to the guest on the channel they wrote from." />
+  ) : convo.error ? (
+    <ErrorBox message={convo.error} onRetry={convo.load} />
+  ) : !convo.data ? (
+    <Loading />
+  ) : (
+    <div className="col" style={{ height: "100%", minHeight: 0 }}>
+      <div className="row cm-convo-head" style={{ gap: 8 }}>
+        {!wide ? <IconButton icon="arrow_back" title="Back" onClick={() => setActive(null)} /> : null}
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div style={{ fontWeight: 700 }}>{thread?.title}</div>
+          <div className="muted" style={{ fontSize: 12.5 }}>{[thread?.channel, thread?.booking ? `Booking ${thread.booking.code}` : ""].filter(Boolean).join(" · ")}</div>
+        </div>
+        {canWrite && !thread?.closed ? (
+          <Button small kind="text" onClick={closeThread}>
+            Close
           </Button>
-        ) : undefined
-      }
-    />
+        ) : null}
+      </div>
+      <div className="cm-convo">
+        {messages.map((m) => (
+          <div key={m.id} className={`cm-bubble ${m.sender}`}>
+            {m.text ? <div style={{ whiteSpace: "pre-wrap" }}>{m.text}</div> : null}
+            {((m.attachments as string[]) ?? []).map((u) => (
+              <a key={u} href={u} target="_blank" rel="noreferrer" className="row" style={{ gap: 4, fontSize: 13 }}>
+                <Icon name="attach_file" size={16} />
+                Attachment
+              </a>
+            ))}
+            <div className="cm-bubble-time">{m.at ? new Date(m.at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : ""}</div>
+          </div>
+        ))}
+        <div id="cm-convo-end" />
+      </div>
+      {canWrite ? (
+        <div className="row cm-compose" style={{ gap: 8, alignItems: "flex-end" }}>
+          <div className="grow">
+            <TextField id="cm-reply" label="Write a reply" value={text} onChange={setText} multiline rows={2} />
+          </div>
+          <Button icon="send" disabled={sending || !text.trim()} onClick={send}>
+            Send
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return wide ? (
+    <div className="card cm-inbox">
+      {listPane}
+      <div className="cm-inbox-main">{convoPane}</div>
+    </div>
+  ) : (
+    <div className="card cm-inbox narrow">{active ? convoPane : listPane}</div>
+  );
+}
+
+// ── Reviews ─────────────────────────────────────────────────────────────────
+function Stars({ value, onChange }: { value: number; onChange?: (v: number) => void }) {
+  return (
+    <span className="row" style={{ gap: 2 }}>
+      {[1, 2, 3, 4, 5].map((i) => (
+        <button key={i} type="button" className="cm-star" disabled={!onChange} onClick={() => onChange?.(i)} aria-label={`${i} star${i === 1 ? "" : "s"}`}>
+          <Icon name="star" size={22} fill={i <= value} color={i <= value ? "#E0A32E" : "var(--hint)"} />
+        </button>
+      ))}
+    </span>
+  );
+}
+
+function GuestReviewDialog({ guest, close }: { guest: string; close: (v?: Json) => void }) {
+  const [scores, setScores] = useState({ cleanliness: 5, communication: 5, respect_house_rules: 5 });
+  const [text, setText] = useState("");
+  const [priv, setPriv] = useState("");
+  const [recommend, setRecommend] = useState(true);
+  return (
+    <>
+      <div className="dialog-title">{`Review ${guest}`}</div>
+      <div className="dialog-body col" style={{ gap: 12 }}>
+        {(
+          [
+            ["cleanliness", "Cleanliness"],
+            ["communication", "Communication"],
+            ["respect_house_rules", "Followed house rules"],
+          ] as const
+        ).map(([k, label]) => (
+          <div key={k} className="row" style={{ gap: 10 }}>
+            <span className="grow">{label}</span>
+            <Stars value={scores[k]} onChange={(v) => setScores((s) => ({ ...s, [k]: v }))} />
+          </div>
+        ))}
+        <TextField id="guest-review-text" label="Public review" value={text} onChange={setText} multiline rows={3} />
+        <TextField label="Private note to the guest (optional)" value={priv} onChange={setPriv} multiline rows={2} />
+        <label className="row" style={{ gap: 8, fontSize: 14 }}>
+          <input type="checkbox" checked={recommend} onChange={(e) => setRecommend(e.target.checked)} style={{ width: 16, height: 16, accentColor: "var(--forest)" }} />
+          I&apos;d host this guest again
+        </label>
+      </div>
+      <div className="dialog-actions">
+        <Button kind="text" onClick={() => close()}>
+          Back
+        </Button>
+        <Button kind="text" id="guest-review-send" disabled={!text.trim()} onClick={() => close({ scores, public_review: text.trim(), private_review: priv.trim() || undefined, recommend })}>
+          Send review
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function Reviews({ api, property, canWrite }: { api: ApiClient; property: Json; canWrite: boolean }) {
+  const app = useApp();
+  const [replying, setReplying] = useState<string | null>(null);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const { data, error, load } = useLoad(() => api.get(`${BASE}/reviews?property_id=${property.id}`), [api, property.id]);
+  if (error) return <ErrorBox message={error} onRetry={load} />;
+  if (!data) return <Loading />;
+  if (data.configured === false) return <NotConfigured />;
+  if (data.connected === false) return <Empty icon="reviews" title="Not on any channel yet" subtitle="Connect a channel in the Channels tab. Guest reviews then appear here." />;
+  const reviews = (data.reviews as Json[]) ?? [];
+
+  const sendReply = async (rv: Json) => {
+    setBusy(true);
+    try {
+      await api.post(`${BASE}/reviews/${rv.id}/reply`, { text: text.trim() });
+      app.snack("Reply posted");
+      setReplying(null);
+      setText("");
+      load();
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const reviewGuest = async (rv: Json) => {
+    const v = await app.openDialog<Json>((c) => <GuestReviewDialog guest={rv.guest_name} close={c} />, { width: 480 });
+    if (!v) return;
+    try {
+      await api.post(`${BASE}/reviews/${rv.id}/guest-review`, v);
+      app.snack(`Review of ${rv.guest_name} sent`);
+    } catch (e) {
+      app.snack(errorText(e));
+    }
+  };
+
+  return (
+    <div className="col" style={{ gap: 12 }}>
+      <div className="row" style={{ gap: 12, flexWrap: "wrap" }}>
+        <Stat label="Average score" value={data.average != null ? `${data.average} / 10` : "—"} icon="star" />
+        <Stat label="Reviews" value={String(data.total ?? reviews.length)} icon="reviews" />
+        <Stat label="Waiting for a reply" value={String(data.unanswered ?? 0)} icon="rate_review" tone={data.unanswered ? "warn" : "ok"} />
+      </div>
+      {reviews.length === 0 ? <Empty icon="reviews" title="No reviews yet" subtitle="Reviews guests leave on your channels appear here, and you can reply to them." /> : null}
+      {reviews.map((rv) => (
+        <div key={rv.id} className="card cm-review">
+          <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+                <span style={{ fontWeight: 700 }}>{rv.guest_name}</span>
+                <span className="muted" style={{ fontSize: 13 }}>{[rv.channel, rv.received_at ? prettyDate(String(rv.received_at).slice(0, 10)) : ""].filter(Boolean).join(" · ")}</span>
+              </div>
+              {((rv.scores as Json[]) ?? []).length ? (
+                <div className="muted" style={{ fontSize: 12.5, marginTop: 2 }}>{(rv.scores as Json[]).map((sc) => `${String(sc.category).replace(/_/g, " ")} ${sc.score}`).join(" · ")}</div>
+              ) : null}
+            </div>
+            {rv.score != null ? <div className="cm-score">{rv.score}</div> : null}
+          </div>
+          {rv.content ? <div style={{ marginTop: 10, whiteSpace: "pre-wrap" }}>{rv.content}</div> : null}
+          {rv.reply ? (
+            <div className="cm-reply">
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--forest)" }}>Your reply</div>
+              <div style={{ whiteSpace: "pre-wrap" }}>{rv.reply}</div>
+            </div>
+          ) : null}
+          {canWrite && replying === rv.id ? (
+            <div className="col" style={{ gap: 8, marginTop: 10 }}>
+              <TextField id={`reply-${rv.id}`} label="Your public reply" value={text} onChange={setText} multiline rows={3} />
+              <div className="row" style={{ gap: 8 }}>
+                <Button small disabled={busy || !text.trim()} onClick={() => sendReply(rv)}>
+                  Post reply
+                </Button>
+                <Button small kind="text" onClick={() => setReplying(null)}>
+                  Cancel
+                </Button>
+              </div>
+            </div>
+          ) : canWrite ? (
+            <div className="row" style={{ gap: 8, marginTop: 10 }}>
+              {!rv.replied ? (
+                <Button
+                  small
+                  kind="outline"
+                  icon="reply"
+                  onClick={() => {
+                    setReplying(rv.id);
+                    setText("");
+                  }}
+                >
+                  Reply
+                </Button>
+              ) : null}
+              {rv.can_review_guest ? (
+                <Button small kind="text" icon="person_check" onClick={() => reviewGuest(rv)}>
+                  Review guest
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </div>
   );
 }
 
