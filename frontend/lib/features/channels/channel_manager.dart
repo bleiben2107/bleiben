@@ -771,6 +771,31 @@ class _RoomsRatesState extends State<_RoomsRates> with _Loader {
   @override
   Future fetch() => widget.api.get('$_base/rooms-rates?property_id=${widget.property['id']}');
 
+  Future<void> _fullSync() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Send everything again?'),
+        content: const Text("Every room's next 500 days of availability, prices and stay rules go to your channels in one go. You can do this once a day."),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Send everything')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = -1);
+    try {
+      final r = (await widget.api.post('$_base/properties/${widget.property['id']}/full-sync', {})) as Map;
+      if (mounted) showSnack(context, "Sent ${r['rooms']} room${r['rooms'] == 1 ? '' : 's'} · 500 days");
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
   Future<void> _resend(Map room) async {
     setState(() => _busy = (room['id'] as num).toInt());
     try {
@@ -868,8 +893,29 @@ class _RoomsRatesState extends State<_RoomsRates> with _Loader {
       }),
       if (rooms.isEmpty) _empty(Icons.bed_outlined, 'No rooms yet', 'Add rooms to this property and they appear here.'),
       const SizedBox(height: 12),
-      Text('Prices, blocks and stay rules are set in Calendar. Every change reaches your channels within a minute.',
-          style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+      Builder(builder: (context) {
+        final prop = (data!['property'] as Map?) ?? const {};
+        final isConnected = prop['connected'] == true;
+        return Row(children: [
+          Expanded(
+            child: Text('Prices, blocks and stay rules are set in Calendar. Changes are sent within half a minute, several edits together in one update.',
+                style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+          ),
+          if (isConnected) ...[
+            const SizedBox(width: 10),
+            Text(prop['full_sync_at'] != null ? 'Full sync ${_ago(prop['full_sync_at'] as String?)}' : 'No full sync yet', style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+          ],
+          if (widget.canWrite && isConnected) ...[
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              key: const Key('cm-full-sync'),
+              onPressed: _busy != null ? null : _fullSync,
+              icon: const Icon(Icons.cloud_sync_outlined, size: 18),
+              label: Text(_busy == -1 ? 'Sending…' : 'Full sync'),
+            ),
+          ],
+        ]);
+      }),
     ]);
   }
 }
@@ -2527,8 +2573,10 @@ class _SyncLogState extends State<_SyncLog> with _Loader {
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text('${j['property']} · ${j['room']}', style: AppFonts.sans(fontWeight: FontWeight.w600)),
-                              Text('${_kindLabel[j['kind']] ?? j['kind']} · ${_range('${j['from']}', '${j['to']}')} · ${_ago((j['sent_at'] ?? j['updated_at']) as String?)}',
+                              Text('${j['full_sync'] == true ? 'Full sync' : _kindLabel[j['kind']] ?? j['kind']} · ${_range('${j['from']}', '${j['to']}')} · ${_ago((j['sent_at'] ?? j['updated_at']) as String?)}',
                                   style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+                              if (((j['task_ids'] as List?) ?? const []).isNotEmpty)
+                                SelectableText('Task ${((j['task_ids'] as List)).join(', ')}', style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5, color: AppTheme.muted)),
                               if (j['last_error'] != null && j['status'] != 'sent')
                                 Text('${j['last_error']}${(j['attempts'] as num? ?? 0) > 0 ? ' · try ${j['attempts']}' : ''}', style: AppFonts.sans(fontSize: 12.5, color: AppTheme.danger)),
                             ]),

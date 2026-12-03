@@ -414,6 +414,25 @@ export function createChannexController(db, services = {}) {
     }),
 
     // Rooms & rates: each room as channels receive it, with the next 30 days at a glance.
+    // Full sync (500 days, all rooms, two calls). Allowed once a day.
+    fullSync: handle(async (req, res) => {
+      requireConfigured();
+      const property = await connectedProperty(req, req.params.propertyId);
+      if (!property.channex_property_id) throw new InputError("Connect this property to a channel first", 409);
+      const last = property.channex_full_sync_at ? Date.parse(property.channex_full_sync_at) : 0;
+      const next = last + 24 * 3600_000;
+      if (next > Date.now()) {
+        throw new InputError(`A full sync already ran in the last 24 hours. The next one is possible after ${new Date(next).toISOString().slice(0, 16).replace("T", " ")} UTC.`, 429, { next_allowed_at: new Date(next).toISOString() });
+      }
+      const result = await outbox.fullSyncProperty(property.id, { orgId: req.scope.org_id });
+      const at = nowIso();
+      await db.updateDoc("properties", { id: property.id }, { channex_full_sync_at: at, channex_full_sync_tasks: result.task_ids ?? [] });
+      for (const j of await db.findDocs("channex_outbox", { property_id: property.id })) {
+        if ((j.task_ids ?? []).some((t) => (result.task_ids ?? []).includes(t))) await db.updateDoc("channex_outbox", { id: j.id }, { full_sync: true });
+      }
+      return res.json({ ...result, full_sync_at: at });
+    }),
+
     roomsRates: handle(async (req, res) => {
       const property = await db.findDoc("properties", { id: Number(req.query.property_id), org_id: req.scope.org_id });
       if (!property || property.status === "deleted") throw new InputError("Property not found", 404);
@@ -451,7 +470,15 @@ export function createChannexController(db, services = {}) {
       }
       return res.json({
         configured: channex.configured,
-        property: { id: property.id, title: property.title, status: property.status, currency: (property.currency || "INR").toUpperCase(), connected: Boolean(property.channex_property_id) },
+        property: {
+          id: property.id,
+          title: property.title,
+          status: property.status,
+          currency: (property.currency || "INR").toUpperCase(),
+          connected: Boolean(property.channex_property_id),
+          full_sync_at: property.channex_full_sync_at ?? null,
+          full_sync_tasks: property.channex_full_sync_tasks ?? [],
+        },
         rooms: out,
       });
     }),
@@ -853,6 +880,8 @@ export function createChannexController(db, services = {}) {
           next_attempt_at: j.next_attempt_at ?? null,
           sent_at: j.sent_at ?? null,
           updated_at: j.updated_at,
+          task_ids: j.task_ids ?? [],
+          full_sync: Boolean(j.full_sync),
         }));
       const ours = new Set(
         [...props.values()].filter((p) => pid == null || p.id === pid).map((p) => p.channex_property_id).filter(Boolean),

@@ -69,6 +69,10 @@ export const config = {
     baseUrl: (process.env.CHANNEX_BASE_URL || "https://staging.channex.io/api/v1").replace(/\/+$/, ""),
     apiKey: process.env.CHANNEX_API_KEY || "",
     webhookSecret: process.env.CHANNEX_WEBHOOK_SECRET || "",
+    // Changes are held this long so edits made one after another go out as
+    // one batched call (never longer than ariMaxWaitMs after the first edit).
+    ariDebounceMs: Number(process.env.CHANNEX_ARI_DEBOUNCE_MS || 10_000),
+    ariMaxWaitMs: Number(process.env.CHANNEX_ARI_MAX_WAIT_MS || 30_000),
   },
 };
 

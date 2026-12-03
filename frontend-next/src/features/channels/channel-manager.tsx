@@ -525,6 +525,20 @@ function RoomsRates({ api, property, canWrite, onConnect }: { api: ApiClient; pr
   const rooms = (data.rooms as Json[]) ?? [];
   const connected = !!data.property.connected;
 
+  const fullSync = async () => {
+    if (!(await app.confirm({ title: "Send everything again?", message: "Every room's next 500 days of availability, prices and stay rules go to your channels in one go. You can do this once a day.", confirm: "Send everything" }))) return;
+    setBusy(-1);
+    try {
+      const r = await api.post(`${BASE}/properties/${property.id}/full-sync`, {});
+      app.snack(`Sent ${r.rooms} room${r.rooms === 1 ? "" : "s"} · 500 days`);
+      load();
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const resend = async (room: Json) => {
     setBusy(room.id);
     try {
@@ -606,7 +620,21 @@ function RoomsRates({ api, property, canWrite, onConnect }: { api: ApiClient; pr
         })}
       </div>
       {rooms.length === 0 ? <Empty icon="bed" title="No rooms yet" subtitle="Add rooms to this property and they appear here." /> : null}
-      <div className="muted" style={{ fontSize: 13 }}>Prices, blocks and stay rules are set in Calendar. Every change reaches your channels within a minute.</div>
+      <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "center" }}>
+        <div className="muted grow" style={{ fontSize: 13, minWidth: 240 }}>
+          Prices, blocks and stay rules are set in Calendar. Changes are sent within half a minute, several edits together in one update.
+        </div>
+        {connected ? (
+          <span className="muted" style={{ fontSize: 13 }}>
+            {data.property.full_sync_at ? `Full sync ${ago(data.property.full_sync_at)}` : "No full sync yet"}
+          </span>
+        ) : null}
+        {canWrite && connected ? (
+          <Button small kind="outline" icon="cloud_sync" id="full-sync" busy={busy === -1} disabled={busy != null} onClick={fullSync}>
+            Full sync
+          </Button>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -1856,6 +1884,7 @@ function SyncLog({ api, propertyId, canWrite }: { api: ApiClient; propertyId: nu
                   <th>What</th>
                   <th>Dates</th>
                   <th>When</th>
+                  <th>Task</th>
                   <th />
                 </tr>
               </thead>
@@ -1866,11 +1895,18 @@ function SyncLog({ api, propertyId, canWrite }: { api: ApiClient; propertyId: nu
                       <Pill tone={tone(j.status)}>{label[j.status] ?? j.status}</Pill>
                     </td>
                     <td>{`${j.property} · ${j.room}`}</td>
-                    <td>{KIND_LABEL[j.kind] ?? j.kind}</td>
+                    <td>{j.full_sync ? "Full sync" : KIND_LABEL[j.kind] ?? j.kind}</td>
                     <td>{String(j.from).slice(0, 4) === String(j.to).slice(0, 4) ? `${prettyDate(j.from)} → ${prettyDate(j.to)}` : `${prettyDate(j.from, true)} → ${prettyDate(j.to, true)}`}</td>
                     <td>
                       <div>{ago(j.sent_at ?? j.updated_at)}</div>
                       {j.last_error && j.status !== "sent" ? <div style={{ color: "var(--danger)", fontSize: 12.5 }}>{`${j.last_error}${j.attempts ? ` · try ${j.attempts}` : ""}`}</div> : null}
+                    </td>
+                    <td className="cm-task">
+                      {(j.task_ids as string[] | undefined)?.map((t) => (
+                        <div key={t} title="Channel task ID">
+                          {t}
+                        </div>
+                      ))}
                     </td>
                     <td style={{ textAlign: "right" }}>
                       {canWrite && (j.status === "failed" || (j.status === "pending" && j.attempts > 0)) ? (
