@@ -338,6 +338,7 @@ class _OverviewState extends State<_Overview> with _Loader {
     final failed = (sync['failed'] as num?) ?? 0;
     final pending = (sync['pending'] as num?) ?? 0;
     final syncTone = failed > 0 ? _Tone.bad : (pending > 0 ? _Tone.warn : _Tone.ok);
+    final cu = d['channel_units'] as Map?;
 
     Widget card(String title, Widget child) => Container(
           padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
@@ -363,6 +364,11 @@ class _OverviewState extends State<_Overview> with _Loader {
       onRefresh: load,
       child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
         if (d['configured'] != true) ...[_notConfigured(), const SizedBox(height: 16)],
+        if (cu?['over'] == true) ...[
+          _banner("You have ${cu!['used']} units on channels and your plan covers ${cu['limit']}. Everything keeps syncing, but you can't connect more until you add channel units in Subscription & Billing.",
+              icon: Icons.warning_amber_rounded),
+          const SizedBox(height: 16),
+        ],
         LayoutBuilder(builder: (context, c) {
           final cols = c.maxWidth >= 860 ? 4 : (c.maxWidth >= 420 ? 2 : 1);
           final w = (c.maxWidth - (cols - 1) * 12) / cols;
@@ -405,6 +411,9 @@ class _OverviewState extends State<_Overview> with _Loader {
             health('Bookings checked', _ago(sync['feed_polled_at'] as String?), sync['feed_ok'] == false ? _Tone.bad : null),
             health('Bookings waiting to import', '${sync['bookings_waiting'] ?? 0}', ((sync['bookings_waiting'] as num?) ?? 0) > 0 ? _Tone.warn : null),
             health('Double-booking conflicts', '${d['open_conflicts']}', ((d['open_conflicts'] as num?) ?? 0) > 0 ? _Tone.warn : null),
+            if (cu != null)
+              health(cu['trial'] == true ? 'Units on channels (free trial)' : 'Units on channels', cu['limit'] == null ? '${cu['used']}' : '${cu['used']} of ${cu['limit']}',
+                  cu['over'] == true ? _Tone.bad : (cu['limit'] != null && (cu['used'] as num) >= (cu['limit'] as num) ? _Tone.warn : null)),
           ]));
           return two
               ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: channelsCard), const SizedBox(width: 12), Expanded(child: healthCard)])

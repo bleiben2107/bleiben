@@ -40,6 +40,14 @@ export const FEATURE_LABELS = {
   team: "Team members beyond the owner",
 };
 
+/**
+ * Channel units: room units of properties connected to OTA channels (Airbnb,
+ * Booking.com, ...). The channel provider bills Bleiben per connected unit,
+ * so they're an add-on bought with the plan. PLACEHOLDER PRICES.
+ */
+export const CHANNEL_UNIT_PRICE = { month: 99, year: 990 };
+export const TRIAL_CHANNEL_UNITS = 5;
+
 export const TRIAL_DAYS = 14;
 export const GRACE_DAYS = 7;
 export const GST_RATE = 0.18;
@@ -87,13 +95,37 @@ export function computeStatus(sub, today = todayStr()) {
   return today < grace ? { status: "grace", ends: grace, reason: "payment_due" } : { status: "expired", ends: null, reason: "payment_due" };
 }
 
+/** Active room units of one property. */
+export async function propertyUnits(db, propertyId) {
+  let units = 0;
+  for (const r of await db.findDocs("rooms", { property_id: propertyId })) if (r.status !== "archived") units += r.unitCount ?? 1;
+  return units;
+}
+
 async function usage(db, orgId) {
   const props = (await db.findDocs("properties", { org_id: orgId })).filter((p) => p.status !== "deleted");
   let units = 0;
+  let channelUnits = 0;
+  let channelProperties = 0;
   for (const p of props) {
-    for (const r of await db.findDocs("rooms", { property_id: p.id })) if (r.status !== "archived") units += r.unitCount ?? 1;
+    const n = await propertyUnits(db, p.id);
+    units += n;
+    if (p.channex_property_id) {
+      channelUnits += n;
+      channelProperties += 1;
+    }
   }
-  return { properties: props.length, units };
+  return { properties: props.length, units, channel_units: channelUnits, channel_properties: channelProperties };
+}
+
+/**
+ * Channel units the org may connect. Plans bought before channel units
+ * existed (no `channel_units` field) keep what they use until they renew.
+ */
+function channelUnitLimit(sub, trial) {
+  if (trial) return TRIAL_CHANNEL_UNITS;
+  if (sub.channel_units === undefined || sub.channel_units === null) return null;
+  return Number(sub.channel_units) || 0;
 }
 
 /**
@@ -108,6 +140,8 @@ export async function entitlement(db, orgId) {
   const limits = trial
     ? TRIAL_LIMITS
     : { max_properties: plan.max_properties, max_units: Math.min(plan.max_units ?? Infinity, sub.units || Infinity) };
+  const used = await usage(db, orgId);
+  const maxChannelUnits = channelUnitLimit(sub, trial);
   return {
     status: s.status,
     status_ends: s.ends,
@@ -115,14 +149,20 @@ export async function entitlement(db, orgId) {
     plan: sub.plan,
     interval: sub.interval,
     units: sub.units,
+    channel_units: sub.channel_units ?? null,
     trial_ends_at: sub.trial_ends_at,
     current_period_end: sub.current_period_end,
     cancel_at_period_end: !!sub.cancel_at_period_end,
     read_only: ["grace", "expired"].includes(s.status),
     bookable: s.status !== "expired",
     features: trial ? Object.keys(FEATURE_LABELS) : plan.features,
-    limits: { max_properties: limits.max_properties ?? null, max_units: Number.isFinite(limits.max_units) ? limits.max_units : null },
-    usage: await usage(db, orgId),
+    limits: {
+      max_properties: limits.max_properties ?? null,
+      max_units: Number.isFinite(limits.max_units) ? limits.max_units : null,
+      max_channel_units: maxChannelUnits,
+    },
+    usage: used,
+    channel_over_limit: maxChannelUnits != null && used.channel_units > maxChannelUnits,
   };
 }
 
@@ -164,9 +204,20 @@ export function requireFeature(db, feature) {
 }
 
 /** Throws a 402-style error when adding `addUnits` / `addProperties` would exceed the plan. */
-export async function assertWithinLimits(db, orgId, { addUnits = 0, addProperties = 0 } = {}) {
+export async function assertWithinLimits(db, orgId, { addUnits = 0, addProperties = 0, addChannelUnits = 0 } = {}) {
   const e = await entitlement(db, orgId);
-  const { max_units: mu, max_properties: mp } = e.limits;
+  const { max_units: mu, max_properties: mp, max_channel_units: mc } = e.limits;
+  if (mc != null && addChannelUnits > 0 && e.usage.channel_units + addChannelUnits > mc) {
+    const left = Math.max(0, mc - e.usage.channel_units);
+    const err = new Error(
+      e.plan == null
+        ? `The free trial covers ${mc} units on channels (${e.usage.channel_units} in use). Choose a plan with more channel units in Subscription & Billing.`
+        : `Your plan covers ${mc} units on channels and this needs ${addChannelUnits}${left ? ` (${left} left)` : ""}. Add channel units in Subscription & Billing.`,
+    );
+    err.status = 402;
+    err.code = "channel_units";
+    throw err;
+  }
   if (mp != null && addProperties > 0 && e.usage.properties + addProperties > mp) {
     const err = new Error(`Your plan allows ${mp} properties. Upgrade in Subscription & Billing to add more.`);
     err.status = 402;
@@ -179,14 +230,30 @@ export async function assertWithinLimits(db, orgId, { addUnits = 0, addPropertie
   }
 }
 
-export function priceFor(planId, interval, units) {
+export function priceFor(planId, interval, units, channelUnits = 0) {
   const plan = PLANS[planId];
   if (!plan) throw new Error("Unknown plan");
   if (!["month", "year"].includes(interval)) throw new Error("Choose monthly or yearly billing");
   const n = Math.floor(Number(units));
   if (!Number.isInteger(n) || n < 1 || n > 1000) throw new Error("Choose between 1 and 1000 units");
   if (plan.max_units != null && n > plan.max_units) throw new Error(`${plan.name} covers up to ${plan.max_units} units`);
-  const subtotal = plan.unit_price[interval] * n;
+  const c = Math.floor(Number(channelUnits ?? 0));
+  if (!Number.isInteger(c) || c < 0) throw new Error("Choose 0 or more channel units");
+  if (c > n) throw new Error("Channel units can't be more than your units");
+  const unitsSubtotal = plan.unit_price[interval] * n;
+  const channelSubtotal = CHANNEL_UNIT_PRICE[interval] * c;
+  const subtotal = unitsSubtotal + channelSubtotal;
   const gst = Math.round(subtotal * GST_RATE * 100) / 100;
-  return { plan: planId, interval, units: n, unit_price: plan.unit_price[interval], subtotal, gst, total: Math.round((subtotal + gst) * 100) / 100 };
+  return {
+    plan: planId,
+    interval,
+    units: n,
+    unit_price: plan.unit_price[interval],
+    channel_units: c,
+    channel_unit_price: CHANNEL_UNIT_PRICE[interval],
+    channel_subtotal: channelSubtotal,
+    subtotal,
+    gst,
+    total: Math.round((subtotal + gst) * 100) / 100,
+  };
 }

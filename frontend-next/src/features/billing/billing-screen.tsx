@@ -32,6 +32,7 @@ export function BillingScreen({ api, membership, onChanged }: { api: ApiClient; 
   const [error, setError] = useState<string | null>(null);
   const [interval, setIntervalV] = useState<"month" | "year">("month");
   const [units, setUnits] = useState(1);
+  const [channelUnits, setChannelUnits] = useState(0);
   const [busy, setBusy] = useState(false);
   const owner = membership.can("billing.manage");
 
@@ -44,6 +45,8 @@ export function BillingScreen({ api, membership, onChanged }: { api: ApiClient; 
       const used = Number(s.usage.units);
       const bought = Number(s.units ?? 0);
       setUnits(Math.max(used, bought, 1));
+      const chUsed = Number(s.usage.channel_units ?? 0);
+      setChannelUnits(Math.min(Math.max(used, bought, 1), Math.max(chUsed, Number(s.channel_units ?? 0))));
       if (s.interval != null) setIntervalV(s.interval);
     } catch (e) {
       setError(errorText(e));
@@ -56,7 +59,7 @@ export function BillingScreen({ api, membership, onChanged }: { api: ApiClient; 
   const buy = async (plan: string) => {
     setBusy(true);
     try {
-      const o = await api.post("/api/billing/checkout", { plan, interval, units });
+      const o = await api.post("/api/billing/checkout", { plan, interval, units, channel_units: channelUnits });
       let body: Record<string, Json>;
       if (o.provider === "test") {
         const ok = await app.openDialog<boolean>(
@@ -148,20 +151,28 @@ export function BillingScreen({ api, membership, onChanged }: { api: ApiClient; 
             ? `Your account is read-only until ${prettyDate(s.status_ends, true)}. Guests can still book. Renew now to keep editing.`
             : "Renew to reopen your booking page and make changes.";
   const minUnits = Math.min(1000, Math.max(1, Number(usage.units)));
+  const minChannelUnits = Number(usage.channel_units ?? 0);
+  const channelPrice = Number((p.channel_unit_price as Json)?.[interval] ?? 0);
+  const setUnitsClamped = (n: number) => {
+    setUnits(n);
+    setChannelUnits((c) => Math.min(c, n));
+  };
 
   const planCard = (plan: Json) => {
     const price = Number(plan.unit_price[interval]);
     const maxUnits = plan.max_units as number | null;
     const fits = maxUnits == null || units <= maxUnits;
     const current = s.plan === plan.id && ["active", "cancelling"].includes(status);
-    const subtotal = price * units;
+    const subtotal = price * units + channelPrice * channelUnits;
     const labels = (p.feature_labels ?? {}) as Record<string, string>;
     return (
       <div key={plan.id} className="col" style={{ width: 320, padding: 18, background: "#fff", border: `${current ? 2 : 1}px solid ${current ? "var(--forest)" : "var(--border)"}`, borderRadius: "var(--r-card)" }}>
         <div style={{ fontSize: 18, fontWeight: 700 }}>{`${plan.name}`}</div>
         <div style={{ color: "var(--muted)", fontSize: 13 }}>{`${plan.tagline}`}</div>
         <div style={{ fontSize: 16, fontWeight: 600, marginTop: 10 }}>{`${money(price)} / unit / ${interval === "year" ? "year" : "month"}`}</div>
-        <div style={{ fontSize: 13, color: "var(--muted)" }}>{`${units} unit(s): ${money(subtotal)} + GST = ${money(subtotal * (1 + Number(p.gst_rate)))}`}</div>
+        <div style={{ fontSize: 13, color: "var(--muted)" }}>
+          {`${units} unit(s)${channelUnits ? ` + ${channelUnits} on channels` : ""}: ${money(subtotal)} + GST = ${money(subtotal * (1 + Number(p.gst_rate)))}`}
+        </div>
         <div style={{ fontSize: 13 }}>{`${plan.max_properties == null ? "Unlimited properties" : `Up to ${plan.max_properties} properties`} · ${maxUnits == null ? "any number of units" : `up to ${maxUnits} units`}`}</div>
         <div style={{ height: 8 }} />
         {((plan.features as string[]) ?? []).map((f) => (
@@ -188,8 +199,13 @@ export function BillingScreen({ api, membership, onChanged }: { api: ApiClient; 
         </div>
         <div style={{ marginTop: 6 }}>{desc}</div>
         <div className="muted" style={{ marginTop: 10 }}>
-          {`Using ${usage.properties} propert${usage.properties === 1 ? "y" : "ies"}${limits.max_properties != null ? ` of ${limits.max_properties}` : ""} · ${usage.units} unit(s)${limits.max_units != null ? ` of ${limits.max_units}` : ""}`}
+          {`Using ${usage.properties} propert${usage.properties === 1 ? "y" : "ies"}${limits.max_properties != null ? ` of ${limits.max_properties}` : ""} · ${usage.units} unit(s)${limits.max_units != null ? ` of ${limits.max_units}` : ""} · ${usage.channel_units ?? 0} on channels${limits.max_channel_units != null ? ` of ${limits.max_channel_units}` : ""}`}
         </div>
+        {s.channel_over_limit ? (
+          <div id="billing-channel-over" style={{ marginTop: 6, color: "var(--warning-ink)", fontWeight: 600 }}>
+            {`You have more units on channels than your plan covers. They keep syncing; add channel units below to connect more.`}
+          </div>
+        ) : null}
         {owner && status === "active" ? (
           <Button kind="text-danger" onClick={() => cancelOrResume(true)}>
             Cancel plan
@@ -217,9 +233,16 @@ export function BillingScreen({ api, membership, onChanged }: { api: ApiClient; 
       </div>
       <div className="row" style={{ marginTop: 8 }}>
         <span>Units (rooms you rent out): </span>
-        <IconButton icon="remove_circle" title="Fewer units" disabled={!(units > minUnits)} onClick={() => setUnits(units - 1)} />
+        <IconButton icon="remove_circle" title="Fewer units" disabled={!(units > minUnits) || units - 1 < minChannelUnits} onClick={() => setUnitsClamped(units - 1)} />
         <b id="billing-units">{units}</b>
-        <IconButton icon="add_circle" title="More units" disabled={units >= 1000} onClick={() => setUnits(units + 1)} />
+        <IconButton icon="add_circle" title="More units" disabled={units >= 1000} onClick={() => setUnitsClamped(units + 1)} />
+      </div>
+      <div className="row" style={{ marginTop: 2, flexWrap: "wrap" }}>
+        <span>Units on channels (Airbnb, Booking.com…): </span>
+        <IconButton icon="remove_circle" title="Fewer channel units" disabled={channelUnits <= minChannelUnits} onClick={() => setChannelUnits(channelUnits - 1)} />
+        <b id="billing-channel-units">{channelUnits}</b>
+        <IconButton icon="add_circle" title="More channel units" disabled={channelUnits >= units} onClick={() => setChannelUnits(channelUnits + 1)} />
+        <span className="muted" style={{ fontSize: 13 }}>{`${money(channelPrice)} / unit / ${interval === "year" ? "year" : "month"} · iCal sync stays free`}</span>
       </div>
       <div className="wrap" style={{ gap: 14, marginTop: 8, alignItems: "stretch" }}>
         {((p.plans as Json[]) ?? []).map(planCard)}
@@ -251,7 +274,7 @@ export function BillingScreen({ api, membership, onChanged }: { api: ApiClient; 
         </div>
       ))}
       <div style={{ height: 10 }} />
-      <div style={{ fontSize: 12.5, color: "var(--muted)" }}>{`Prices exclude ${Math.round(Number(p.gst_rate) * 100)}% GST. After a plan or trial ends you get ${p.grace_days} days of read-only access before the booking page closes.`}</div>
+      <div style={{ fontSize: 12.5, color: "var(--muted)" }}>{`Prices exclude ${Math.round(Number(p.gst_rate) * 100)}% GST. The free trial includes ${p.trial_channel_units} units on channels. After a plan or trial ends you get ${p.grace_days} days of read-only access before the booking page closes.`}</div>
     </div>
   );
 }

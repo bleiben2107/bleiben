@@ -199,6 +199,7 @@ function useLoad<T>(fn: () => Promise<T>, deps: React.DependencyList) {
 // ── Overview ────────────────────────────────────────────────────────────────
 function Overview({ api, onOpen }: { api: ApiClient; onOpen: (t: TabKey) => void }) {
   const app = useApp();
+  const router = useRouter();
   const { data, error, load } = useLoad(() => api.get(`${BASE}/overview`), [api]);
   if (error) return <ErrorBox message={error} onRetry={load} />;
   if (!data) return <Loading />;
@@ -206,6 +207,7 @@ function Overview({ api, onOpen }: { api: ApiClient; onOpen: (t: TabKey) => void
   const alerts = (data.alerts as Json[]) ?? [];
   const byChannel = (data.bookings_30d as Json[]) ?? [];
   const syncTone = Number(sync.failed) > 0 ? "bad" : Number(sync.pending) > 0 ? "warn" : "ok";
+  const cu = (data.channel_units as Json | undefined) ?? null;
   const resolve = async (a: Json) => {
     try {
       await api.post(`${BASE}/alerts/${a.id}/resolve`, {});
@@ -217,6 +219,15 @@ function Overview({ api, onOpen }: { api: ApiClient; onOpen: (t: TabKey) => void
   return (
     <div className="col" style={{ gap: 16 }}>
       {data.configured ? null : <NotConfigured />}
+      {cu?.over ? (
+        <div className="cm-banner" id="cm-units-over">
+          <Icon name="warning" color="var(--warning-ink)" />
+          <div className="grow">{`You have ${cu.used} units on channels and your plan covers ${cu.limit}. Everything keeps syncing, but you can't connect more until you add channel units.`}</div>
+          <Button small kind="outline" onClick={() => router.push("/host/billing")}>
+            Add channel units
+          </Button>
+        </div>
+      ) : null}
       <div className="cm-stats">
         <Stat label="Properties on channels" value={`${data.properties.connected} / ${data.properties.total}`} icon="holiday_village" onClick={() => onOpen("channels")} />
         <Stat label="Channel bookings · 30 days" value={`${data.totals_30d.bookings}`} icon="luggage" />
@@ -263,6 +274,13 @@ function Overview({ api, onOpen }: { api: ApiClient; onOpen: (t: TabKey) => void
           <HealthRow label="Bookings checked" value={ago(sync.feed_polled_at)} tone={sync.feed_ok === false ? "bad" : undefined} />
           <HealthRow label="Bookings waiting to import" value={`${sync.bookings_waiting ?? 0}`} tone={Number(sync.bookings_waiting) > 0 ? "warn" : undefined} />
           <HealthRow label="Double-booking conflicts" value={`${data.open_conflicts}`} tone={Number(data.open_conflicts) > 0 ? "warn" : undefined} />
+          {cu ? (
+            <HealthRow
+              label={cu.trial ? "Units on channels (free trial)" : "Units on channels"}
+              value={cu.limit == null ? `${cu.used}` : `${cu.used} of ${cu.limit}`}
+              tone={cu.over ? "bad" : cu.limit != null && cu.used >= cu.limit ? "warn" : undefined}
+            />
+          ) : null}
         </div>
       </div>
       <div className="card cm-card">
