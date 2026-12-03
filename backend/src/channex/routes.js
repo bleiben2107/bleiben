@@ -37,6 +37,16 @@ export function channexRouter(db, services = {}) {
   router.get("/reviews", ctrl.listReviews);
   router.post("/reviews/:reviewId/reply", ctrl.replyToReview);
   router.post("/reviews/:reviewId/guest-review", ctrl.reviewGuest);
+  router.get("/rules", ctrl.listRules);
+  router.post("/rules", ctrl.saveRule);
+  router.put("/rules/:ruleId", ctrl.saveRule);
+  router.delete("/rules/:ruleId", ctrl.deleteRule);
+  router.get("/content", ctrl.content);
+  router.put("/content/taxes", ctrl.saveTaxes);
+  router.post("/content/push", ctrl.pushContent);
+  router.get("/reconcile", ctrl.getReconcile);
+  router.post("/reconcile", ctrl.runReconcile);
+  router.post("/reconcile/fix", ctrl.fixReconcile);
   router.get("/sync-log", ctrl.syncLog);
   router.post("/outbox/:jobId/retry", ctrl.retryJob);
   router.post("/alerts/:alertId/resolve", ctrl.resolveAlert);

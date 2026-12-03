@@ -8,6 +8,7 @@ import type { ApiClient, Json } from "@/lib/api";
 import type { Membership } from "@/lib/auth";
 import { addDays, ymd } from "@/lib/dates";
 import { BookingsApi, money, parseYmd, prettyDate } from "../bookings/api";
+import { mediaUrl } from "@/lib/config";
 import { errorText } from "../bookings/dialogs";
 import { IcalChannels } from "./channels-screen";
 
@@ -31,8 +32,8 @@ const GROUPS: { title: string; tabs: TabDef[] }[] = [
     tabs: [
       { key: "rooms", label: "Rooms & rates", icon: "bed" },
       { key: "inventory", label: "Inventory", icon: "calendar_view_month" },
-      { key: "rules", label: "Rules", icon: "tune", soon: true },
-      { key: "content", label: "Content", icon: "photo_library", soon: true },
+      { key: "rules", label: "Rules", icon: "tune" },
+      { key: "content", label: "Content", icon: "photo_library" },
     ],
   },
   {
@@ -132,7 +133,9 @@ export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; 
   else if (tab === "channels") body = <Channels api={api} property={property!} canWrite={canWrite} onChanged={loadProperties} />;
   else if (tab === "mapping") body = <Mapping api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
   else if (tab === "rooms") body = <RoomsRates api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
-  else if (tab === "inventory") body = <Inventory api={api} property={property!} />;
+  else if (tab === "inventory") body = <Inventory api={api} property={property!} canWrite={canWrite} />;
+  else if (tab === "rules") body = <Rules api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
+  else if (tab === "content") body = <Content api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
   else if (tab === "bookings") body = <ChannelBookings api={api} property={property!} canWrite={canWrite} />;
   else if (tab === "messages") body = <Messages api={api} property={property!} canWrite={canWrite} />;
   else if (tab === "reviews") body = <Reviews api={api} property={property!} canWrite={canWrite} />;
@@ -608,8 +611,561 @@ function RoomsRates({ api, property, canWrite, onConnect }: { api: ApiClient; pr
   );
 }
 
+// ── Rules: per-channel prices, stricter stays, close-outs and caps ──────────
+const RULE_KIND_LABEL: Record<string, string> = {
+  channel_plan: "Price & minimum stay",
+  close_out: "Close dates",
+  max_availability: "Limit rooms",
+  availability_offset: "Hold rooms back",
+};
+const WEEKDAYS: [string, string][] = [
+  ["mo", "Mon"],
+  ["tu", "Tue"],
+  ["we", "Wed"],
+  ["th", "Thu"],
+  ["fr", "Fri"],
+  ["sa", "Sat"],
+  ["su", "Sun"],
+];
+
+function ruleSummary(r: Json) {
+  if (r.kind === "channel_plan") {
+    const parts = [];
+    if (r.markup_percent) parts.push(`Prices ${r.markup_percent > 0 ? "+" : ""}${r.markup_percent}%`);
+    if (r.extra_min_stay) parts.push(`+${nightsText(r.extra_min_stay)} minimum stay`);
+    return parts.join(" · ");
+  }
+  const what = r.kind === "close_out" ? "Closed" : r.kind === "max_availability" ? `At most ${r.value} room${r.value === 1 ? "" : "s"} for sale` : `${r.value} room${r.value === 1 ? "" : "s"} held back`;
+  const days = (r.days as string[]).length && (r.days as string[]).length < 7 ? ` · ${(r.days as string[]).map((d) => WEEKDAYS.find((w) => w[0] === d)?.[1]).join(", ")}` : "";
+  const dates = r.end_date ? `${prettyDate(r.start_date)} → ${prettyDate(r.end_date)}` : `From ${prettyDate(r.start_date)}`;
+  return `${what} · ${dates}${days}`;
+}
+
+function RuleDialog({ channels, rooms, rule, close }: { channels: Json[]; rooms: Json[]; rule: Json | null; close: (v?: Json) => void }) {
+  const [kind, setKind] = useState<string>(rule?.kind ?? "channel_plan");
+  const [channel, setChannel] = useState<string>(rule?.channel_id ?? channels[0]?.id ?? "");
+  const [markup, setMarkup] = useState(rule?.markup_percent != null ? String(rule.markup_percent) : "");
+  const [extra, setExtra] = useState(rule?.extra_min_stay ? String(rule.extra_min_stay) : "");
+  const [value, setValue] = useState(rule?.value != null ? String(rule.value) : "1");
+  const [start, setStart] = useState<string>(rule?.start_date ?? ymd(new Date()));
+  const [end, setEnd] = useState<string>(rule?.end_date ?? "");
+  const [days, setDays] = useState<string[]>(rule?.days ?? []);
+  const [roomIds, setRoomIds] = useState<number[]>(rule?.room_ids ?? []);
+  const plan = kind === "channel_plan";
+  const submit = () => {
+    const body: Json = { kind, channel_id: channel };
+    if (plan) Object.assign(body, { markup_percent: Number(markup || 0), extra_min_stay: Number(extra || 0) });
+    else Object.assign(body, { start_date: start, end_date: end || null, days, room_ids: roomIds, ...(kind === "close_out" ? {} : { value: Number(value) }) });
+    close(body);
+  };
+  return (
+    <>
+      <div className="dialog-title">{rule ? "Edit rule" : "New channel rule"}</div>
+      <div className="dialog-body col" style={{ gap: 12 }}>
+        {rule ? null : (
+          <SelectField label="Rule" value={kind} options={Object.entries(RULE_KIND_LABEL).map(([v, l]) => ({ value: v, label: l }))} onChange={setKind} />
+        )}
+        <SelectField label="Channel" value={channel} options={channels.map((c) => ({ value: String(c.id), label: c.name }))} onChange={setChannel} />
+        {plan ? (
+          <>
+            <TextField id="rule-markup" label="Change prices by (%)" value={markup} onChange={setMarkup} inputMode="decimal" helper="For example 15 to charge 15% more on this channel, or -10 for 10% less." />
+            <TextField id="rule-extra" label="Extra nights on minimum stay" value={extra} onChange={setExtra} inputMode="numeric" helper="Added to the minimum stay you set in Calendar, for this channel only." />
+          </>
+        ) : (
+          <>
+            {kind === "close_out" ? null : (
+              <TextField id="rule-value" label={kind === "max_availability" ? "Most rooms to sell on this channel" : "Rooms to hold back from this channel"} value={value} onChange={setValue} inputMode="numeric" />
+            )}
+            <div className="row" style={{ gap: 10 }}>
+              <TextField id="rule-start" label="From" type="date" value={start} onChange={setStart} style={{ flex: 1 }} />
+              <TextField id="rule-end" label="Until (optional)" type="date" value={end} onChange={setEnd} style={{ flex: 1 }} />
+            </div>
+            <div>
+              <div className="cm-k" style={{ marginBottom: 6 }}>Days (none picked = every day)</div>
+              <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                {WEEKDAYS.map(([k, l]) => (
+                  <Chip key={k} selected={days.includes(k)} onClick={() => setDays((d) => (d.includes(k) ? d.filter((x) => x !== k) : [...d, k]))}>
+                    {l}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+            {rooms.length > 1 ? (
+              <div>
+                <div className="cm-k" style={{ marginBottom: 6 }}>Rooms (none picked = all rooms)</div>
+                <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+                  {rooms.map((r) => (
+                    <Chip key={r.id} selected={roomIds.includes(r.id)} onClick={() => setRoomIds((ids) => (ids.includes(r.id) ? ids.filter((x) => x !== r.id) : [...ids, r.id]))}>
+                      {r.name}
+                    </Chip>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
+      <div className="dialog-actions">
+        <Button kind="text" onClick={() => close()}>
+          Cancel
+        </Button>
+        <Button kind="text" id="rule-save" onClick={submit} disabled={!channel}>
+          {rule ? "Save" : "Add rule"}
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function Rules({ api, property, canWrite, onConnect }: { api: ApiClient; property: Json; canWrite: boolean; onConnect: () => void }) {
+  const app = useApp();
+  const [busy, setBusy] = useState(false);
+  const { data, error, load } = useLoad(() => api.get(`${BASE}/rules?property_id=${property.id}`), [api, property.id]);
+  if (error) return <ErrorBox message={error} onRetry={load} />;
+  if (!data) return <Loading />;
+  if (!data.configured) return <NotConfigured />;
+  const rules = (data.rules as Json[]) ?? [];
+  const channels = (data.channels as Json[]) ?? [];
+  const rooms = (data.rooms as Json[]) ?? [];
+
+  const edit = async (rule: Json | null) => {
+    const body = await app.openDialog<Json>((c) => <RuleDialog channels={channels} rooms={rooms} rule={rule} close={c} />, { width: 500 });
+    if (!body) return;
+    setBusy(true);
+    try {
+      const saved = rule ? await api.put(`${BASE}/rules/${rule.id}`, body) : await api.post(`${BASE}/rules`, { ...body, property_id: property.id });
+      app.snack(saved.status === "sent" ? `Sent to ${saved.channel}` : `Saved, but ${saved.channel} didn't accept it yet`);
+      load();
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async (rule: Json) => {
+    if (!(await app.confirm({ title: "Remove this rule?", message: `${rule.channel} goes back to your normal prices and availability.`, confirm: "Remove", danger: true }))) return;
+    setBusy(true);
+    try {
+      await api.delete(`${BASE}/rules/${rule.id}`);
+      app.snack("Rule removed");
+      load();
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!data.connected || channels.length === 0) {
+    return (
+      <Empty
+        icon="tune"
+        title="Connect a channel first"
+        subtitle="Rules change prices, minimum stays and availability on one channel without touching the others."
+        action={
+          canWrite ? (
+            <Button kind="outline" onClick={onConnect}>
+              Go to Channels
+            </Button>
+          ) : null
+        }
+      />
+    );
+  }
+  return (
+    <div className="col" style={{ gap: 12 }}>
+      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        <div className="muted grow" style={{ minWidth: 240 }}>
+          Rules apply to one channel only. Your Calendar prices and rules stay the base for every channel.
+        </div>
+        {canWrite ? (
+          <Button icon="add" id="rule-new" onClick={() => edit(null)} disabled={busy}>
+            New rule
+          </Button>
+        ) : null}
+      </div>
+      {rules.length === 0 ? (
+        <Empty icon="tune" title="No channel rules yet" subtitle="For example: Airbnb prices 15% higher, two extra nights on Booking.com, or close Expedia over a festival weekend." />
+      ) : (
+        <div className="cm-rules">
+          {rules.map((r) => (
+            <div key={r.id} className="card cm-rule">
+              <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+                <ChannelMark code={r.channel_code ?? ""} />
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700 }}>{`${r.channel} · ${RULE_KIND_LABEL[r.kind] ?? r.kind}`}</div>
+                  <div className="muted" style={{ fontSize: 13.5 }}>{ruleSummary(r)}</div>
+                  {r.kind !== "channel_plan" && (r.rooms as string[]).length < rooms.length ? <div className="muted" style={{ fontSize: 12.5 }}>{(r.rooms as string[]).join(", ")}</div> : null}
+                </div>
+                {r.status === "sent" ? <Pill tone="ok">Live</Pill> : r.status === "failed" ? <Pill tone="bad">Not sent</Pill> : <Pill tone="warn">Sending</Pill>}
+              </div>
+              {r.error && r.status !== "sent" ? <div style={{ color: "var(--danger)", fontSize: 13, marginTop: 8 }}>{r.error}</div> : null}
+              {r.kind === "channel_plan" && (r.rate_plans as Json[]).length ? (
+                <div className="cm-note">
+                  <Icon name="info" size={16} />
+                  <span>{`In ${r.channel}'s settings (Channels tab), map your rooms to: ${(r.rate_plans as Json[]).map((p) => `“${p.title}”`).join(", ")}.`}</span>
+                </div>
+              ) : null}
+              {canWrite ? (
+                <div className="row" style={{ gap: 6, marginTop: 10 }}>
+                  <Button small kind="outline" icon="edit" onClick={() => edit(r)} disabled={busy}>
+                    {r.status === "failed" ? "Edit & send again" : "Edit"}
+                  </Button>
+                  <Button small kind="text-danger" onClick={() => remove(r)} disabled={busy}>
+                    Remove
+                  </Button>
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Content: what channels show on the listing ──────────────────────────────
+const CONTENT_LABEL: Record<string, string> = { photos: "Photos", amenities: "Amenities", policy: "House rules & policy", taxes: "Taxes & fees" };
+const TAX_TYPE: { value: string; label: string }[] = [
+  { value: "tax", label: "Tax" },
+  { value: "fee", label: "Fee" },
+  { value: "city_tax", label: "City tax" },
+];
+const TAX_LOGIC: { value: string; label: string }[] = [
+  { value: "percent", label: "% of the price" },
+  { value: "per_night", label: "Per night" },
+  { value: "per_booking", label: "Per booking" },
+  { value: "per_person_per_night", label: "Per guest per night" },
+  { value: "per_person", label: "Per guest" },
+];
+
+function TaxesDialog({ initial, close }: { initial: Json[]; close: (v?: Json[]) => void }) {
+  const [rows, setRows] = useState<Json[]>(initial.length ? initial.map((t) => ({ ...t, rate: String(t.rate) })) : []);
+  const set = (i: number, patch: Json) => setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
+  return (
+    <>
+      <div className="dialog-title">Taxes & fees</div>
+      <div className="dialog-body col" style={{ gap: 12 }}>
+        {rows.length === 0 ? <div className="muted">No taxes or fees. Add one if your channels should charge it.</div> : null}
+        {rows.map((t, i) => (
+          <div key={i} className="cm-tax-row">
+            <TextField label="Name" value={t.title} onChange={(v) => set(i, { title: v })} style={{ flex: 2, minWidth: 110 }} />
+            <SelectField label="Type" value={t.type} options={TAX_TYPE} onChange={(v) => set(i, { type: v })} style={{ flex: 1, minWidth: 90 }} />
+            <SelectField label="Charged" value={t.logic} options={TAX_LOGIC} onChange={(v) => set(i, { logic: v })} style={{ flex: 1.4, minWidth: 130 }} />
+            <TextField label={t.logic === "percent" ? "%" : "Amount"} value={t.rate} onChange={(v) => set(i, { rate: v })} inputMode="decimal" style={{ width: 80 }} />
+            <label className="row" style={{ gap: 6, fontSize: 13 }}>
+              <input type="checkbox" className="cb" checked={!!t.is_inclusive} onChange={(e) => set(i, { is_inclusive: e.target.checked })} />
+              In the price
+            </label>
+            <IconButton icon="delete" title="Remove" onClick={() => setRows((r) => r.filter((_, j) => j !== i))} />
+          </div>
+        ))}
+        <div>
+          <Button small kind="outline" icon="add" onClick={() => setRows((r) => [...r, { title: "", type: "tax", logic: "percent", rate: "", is_inclusive: false }])}>
+            Add tax or fee
+          </Button>
+        </div>
+      </div>
+      <div className="dialog-actions">
+        <Button kind="text" onClick={() => close()}>
+          Cancel
+        </Button>
+        <Button kind="text" id="taxes-save" onClick={() => close(rows.map((t) => ({ ...t, rate: Number(t.rate) })))}>
+          Save
+        </Button>
+      </div>
+    </>
+  );
+}
+
+function SectionStatus({ s }: { s: Json | null }) {
+  if (!s) return <Pill tone="idle">Not sent yet</Pill>;
+  if (s.error && (!s.sent_at || s.failed_at > s.sent_at)) return <Pill tone="bad">Not sent</Pill>;
+  return <Pill tone="ok">{`Sent ${ago(s.sent_at)}`}</Pill>;
+}
+
+function Content({ api, property, canWrite, onConnect }: { api: ApiClient; property: Json; canWrite: boolean; onConnect: () => void }) {
+  const app = useApp();
+  const router = useRouter();
+  const [busy, setBusy] = useState<string | null>(null);
+  const { data, error, load } = useLoad(() => api.get(`${BASE}/content?property_id=${property.id}`), [api, property.id]);
+  if (error) return <ErrorBox message={error} onRetry={load} />;
+  if (!data) return <Loading />;
+  if (!data.configured) return <NotConfigured />;
+  const connected = !!data.connected;
+
+  const push = async (sections: string[]) => {
+    setBusy(sections.length > 1 ? "all" : sections[0]);
+    try {
+      const r = await api.post(`${BASE}/content/push`, { property_id: property.id, sections });
+      const failed = Object.entries(r.results as Json).filter(([, v]) => !(v as Json).ok);
+      app.snack(failed.length ? `Couldn't send ${failed.map(([k]) => CONTENT_LABEL[k].toLowerCase()).join(", ")}` : "Sent to your channels");
+      load();
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const editTaxes = async () => {
+    const rows = await app.openDialog<Json[]>((c) => <TaxesDialog initial={data.taxes.items} close={c} />, { width: 780 });
+    if (!rows) return;
+    try {
+      await api.put(`${BASE}/content/taxes`, { property_id: property.id, taxes: rows });
+      app.snack("Taxes saved. Send them to update your channels.");
+      load();
+    } catch (e) {
+      app.snack(errorText(e));
+    }
+  };
+
+  const section = (key: string, children: React.ReactNode, extra?: React.ReactNode) => {
+    const s = data[key].status as Json | null;
+    return (
+      <div className="card cm-section">
+        <div className="row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <div className="grow" style={{ fontWeight: 700, fontSize: 16 }}>{CONTENT_LABEL[key]}</div>
+          <SectionStatus s={s} />
+          {extra}
+          {canWrite && connected ? (
+            <Button small kind="text" icon="sync" disabled={busy != null} onClick={() => push([key])}>
+              {busy === key ? "Sending…" : "Send"}
+            </Button>
+          ) : null}
+        </div>
+        {s?.error && (!s.sent_at || s.failed_at > s.sent_at) ? <div style={{ color: "var(--danger)", fontSize: 13, marginTop: 6 }}>{s.error}</div> : null}
+        <div style={{ marginTop: 10 }}>{children}</div>
+      </div>
+    );
+  };
+
+  const policy = data.policy.values as Json;
+  const photos = data.photos.items as string[];
+  return (
+    <div className="col" style={{ gap: 12 }}>
+      {!connected ? (
+        <div className="cm-banner">
+          <Icon name="info" color="var(--warning-ink)" />
+          <div className="grow">This is what channels will show once you connect one.</div>
+          {canWrite ? (
+            <Button small kind="outline" onClick={onConnect}>
+              Go to Channels
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
+        <div className="muted grow" style={{ minWidth: 240 }}>
+          Your listing details come from the property itself. Edit them there, then send them here.
+        </div>
+        <Button kind="outline" icon="edit" onClick={() => router.push("/host/properties")}>
+          Edit property
+        </Button>
+        {canWrite && connected ? (
+          <Button icon="cloud_upload" id="content-send-all" busy={busy === "all"} disabled={busy != null} onClick={() => push(["photos", "amenities", "policy", "taxes"])}>
+            Send everything
+          </Button>
+        ) : null}
+      </div>
+      {section(
+        "photos",
+        photos.length === 0 ? (
+          <div className="muted">No photos yet. Add some to the property; channels need at least a few.</div>
+        ) : (
+          <>
+            <div className="cm-photos">
+              {photos.map((p, i) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={p} src={mediaUrl(p)} alt={i === 0 ? "Cover photo" : `Photo ${i + 1}`} className={i === 0 ? "cover" : ""} />
+              ))}
+            </div>
+            <div className="muted" style={{ fontSize: 12.5, marginTop: 6 }}>
+              {`${photos.length} photo${photos.length === 1 ? "" : "s"}, cover first${data.photos.total > data.photos.limit ? ` · channels take the first ${data.photos.limit}` : ""}`}
+            </div>
+          </>
+        ),
+      )}
+      {section(
+        "amenities",
+        <>
+          {data.amenities.error ? <div style={{ color: "var(--danger)", fontSize: 13 }}>{`Couldn't load the channel amenity list: ${data.amenities.error}`}</div> : null}
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            {(data.amenities.matched as Json[]).map((m) => (
+              <Chip key={m.name} icon="check">
+                {m.name}
+              </Chip>
+            ))}
+            {(data.amenities.matched as Json[]).length === 0 && (data.amenities.unmatched as string[]).length === 0 ? <span className="muted">No amenities on this property yet.</span> : null}
+          </div>
+          {(data.amenities.unmatched as string[]).length ? (
+            <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>{`Channels have no match for: ${(data.amenities.unmatched as string[]).join(", ")}. Mention these in your description instead.`}</div>
+          ) : null}
+        </>,
+      )}
+      {section(
+        "policy",
+        <div className="cm-room-grid">
+          <div>
+            <div className="cm-k">Check-in / out</div>
+            <div className="cm-v">{`${policy.checkin_time} / ${policy.checkout_time}`}</div>
+          </div>
+          <div>
+            <div className="cm-k">Most guests</div>
+            <div className="cm-v">{policy.max_count_of_guests}</div>
+          </div>
+          <div>
+            <div className="cm-k">Pets</div>
+            <div className="cm-v">{policy.pets_policy === "allowed" ? "Allowed" : "Not allowed"}</div>
+          </div>
+          <div>
+            <div className="cm-k">Smoking</div>
+            <div className="cm-v">{policy.smoking_policy === "allowed" ? "Allowed" : "Not allowed"}</div>
+          </div>
+          <div>
+            <div className="cm-k">Children</div>
+            <div className="cm-v">{policy.is_adults_only ? "Adults only" : "Welcome"}</div>
+          </div>
+          <div>
+            <div className="cm-k">Wi-Fi / parking</div>
+            <div className="cm-v">{`${policy.internet_access_type === "wifi" ? "Free Wi-Fi" : "No Wi-Fi"} · ${policy.parking_type === "on_site" ? "Free parking" : "No parking"}`}</div>
+          </div>
+        </div>,
+      )}
+      {section(
+        "taxes",
+        (data.taxes.items as Json[]).length === 0 ? (
+          <div className="muted">No taxes or fees. Channels show your prices as they are.</div>
+        ) : (
+          <div className="col" style={{ gap: 4 }}>
+            {(data.taxes.items as Json[]).map((t, i) => (
+              <div key={i} className="row" style={{ gap: 8 }}>
+                <span style={{ fontWeight: 600 }}>{t.title}</span>
+                <span className="muted">
+                  {`${t.logic === "percent" ? `${t.rate}%` : `${money(t.rate)} ${TAX_LOGIC.find((l) => l.value === t.logic)?.label.toLowerCase() ?? ""}`} · ${t.is_inclusive ? "included in the price" : "added on top"}`}
+                </span>
+              </div>
+            ))}
+          </div>
+        ),
+        canWrite ? (
+          <Button small kind="outline" icon="edit" id="taxes-edit" onClick={editTaxes}>
+            Edit
+          </Button>
+        ) : null,
+      )}
+    </div>
+  );
+}
+
+// ── Channel check: do channels hold what Bleiben holds? ─────────────────────
+function ChannelCheck({ api, property, canWrite }: { api: ApiClient; property: Json; canWrite: boolean }) {
+  const app = useApp();
+  const [busy, setBusy] = useState<"run" | "fix" | null>(null);
+  const [open, setOpen] = useState(false);
+  const { data, load } = useLoad(() => api.get(`${BASE}/reconcile?property_id=${property.id}`), [api, property.id]);
+  if (!data || !data.configured || !data.connected) return null;
+  const r = data.result as Json | null;
+  const run = async () => {
+    setBusy("run");
+    try {
+      const res = await api.post(`${BASE}/reconcile`, { property_id: property.id });
+      app.snack(res.result.error ? "Couldn't reach your channels" : res.result.total ? `Channels differ on ${nightsText(res.result.total)}` : "Channels match Bleiben");
+      load();
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const fix = async () => {
+    setBusy("fix");
+    try {
+      await api.post(`${BASE}/reconcile/fix`, { property_id: property.id });
+      app.snack("Bleiben's values sent again");
+      load();
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+  const fixed = r?.fixed_at && r.fixed_at > r.checked_at;
+  const tone = !r ? "idle" : r.error ? "bad" : r.total && !fixed ? "warn" : "ok";
+  const text = !r
+    ? "Not checked yet. It runs every night."
+    : r.error
+      ? `Last check failed: ${r.error}`
+      : r.total === 0
+        ? `Channels match Bleiben for the next 12 months · checked ${ago(r.checked_at)}`
+        : fixed
+          ? `${nightsText(r.total)} were different; Bleiben's values were sent again ${ago(r.fixed_at)}`
+          : `Channels differ on ${nightsText(r.total)} · checked ${ago(r.checked_at)}`;
+  return (
+    <div className={`card cm-check ${tone}`}>
+      <div className="row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+        <Icon name={tone === "ok" ? "verified" : tone === "idle" ? "fact_check" : "report"} color={tone === "ok" ? "var(--forest)" : tone === "bad" ? "var(--danger)" : "var(--warning-ink)"} />
+        <div className="grow" style={{ minWidth: 200 }}>
+          <div style={{ fontWeight: 700 }}>Channel check</div>
+          <div className="muted" style={{ fontSize: 13.5 }}>{text}</div>
+        </div>
+        {r?.total && !fixed ? (
+          <Button small kind="text" onClick={() => setOpen((o) => !o)}>
+            {open ? "Hide" : "Details"}
+          </Button>
+        ) : null}
+        {canWrite && r?.total && !fixed ? (
+          <Button small id="check-fix" busy={busy === "fix"} disabled={busy != null} onClick={fix}>
+            Send Bleiben&apos;s values
+          </Button>
+        ) : null}
+        {canWrite ? (
+          <Button small kind="outline" icon="fact_check" id="check-run" busy={busy === "run"} disabled={busy != null} onClick={run}>
+            Check now
+          </Button>
+        ) : null}
+      </div>
+      {open && r?.total ? (
+        <table className="cm-table" style={{ marginTop: 10 }}>
+          <thead>
+            <tr>
+              <th>Room</th>
+              <th>Nights</th>
+              <th>What differs</th>
+              <th>Examples</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(r.rooms as Json[])
+              .filter((x) => x.mismatched_nights > 0)
+              .map((x) => (
+                <tr key={x.room_id}>
+                  <td>{x.name}</td>
+                  <td>{`${x.mismatched_nights} (${prettyDate(x.from)} → ${prettyDate(x.to)})`}</td>
+                  <td>{(x.fields as string[]).join(", ")}</td>
+                  <td className="muted" style={{ fontSize: 12.5 }}>
+                    {(x.examples as Json[])
+                      .slice(0, 3)
+                      .map((e) => `${prettyDate(e.date)} ${e.label.toLowerCase()}: Bleiben ${fmtVal(e.field, e.ours)}, channel ${fmtVal(e.field, e.theirs)}`)
+                      .join(" · ")}
+                  </td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      ) : null}
+    </div>
+  );
+}
+
+function fmtVal(field: string, v: unknown) {
+  if (v == null) return "—";
+  if (field === "rate") return money(Number(v));
+  if (typeof v === "boolean") return v ? "yes" : "no";
+  return String(v);
+}
+
 // ── Inventory: what channels receive, night by night ────────────────────────
-function Inventory({ api, property }: { api: ApiClient; property: Json }) {
+function Inventory({ api, property, canWrite }: { api: ApiClient; property: Json; canWrite: boolean }) {
   const today = ymd(new Date());
   const [from, setFrom] = useState(today);
   const days = 14;
@@ -627,6 +1183,7 @@ function Inventory({ api, property }: { api: ApiClient; property: Json }) {
 
   return (
     <div className="col" style={{ gap: 12 }}>
+      <ChannelCheck api={api} property={property} canWrite={canWrite} />
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <IconButton icon="chevron_left" title="Earlier" onClick={() => shift(-days)} disabled={from <= today} />
         <div style={{ fontWeight: 600 }}>{dates.length ? `${prettyDate(dates[0])} – ${prettyDate(dates[dates.length - 1])}` : ""}</div>

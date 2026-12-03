@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../core/config/api_config.dart';
 import '../../core/network/api_client.dart';
 import '../../core/theme/app_fonts.dart';
 import '../../core/theme/app_theme.dart';
@@ -15,11 +16,10 @@ const _base = '/api/channels/channex';
 enum CmTab { overview, channels, mapping, rooms, inventory, rules, content, bookings, messages, reviews, sync, ical }
 
 class _TabDef {
-  const _TabDef(this.tab, this.label, this.icon, {this.soon = false});
+  const _TabDef(this.tab, this.label, this.icon);
   final CmTab tab;
   final String label;
   final IconData icon;
-  final bool soon;
 }
 
 /// Every section of the channel manager, in one module (docs/channex/architecture.md §4).
@@ -32,8 +32,8 @@ const _groups = <(String, List<_TabDef>)>[
   ('Distribution', [
     _TabDef(CmTab.rooms, 'Rooms & rates', Icons.bed_outlined),
     _TabDef(CmTab.inventory, 'Inventory', Icons.calendar_view_month_outlined),
-    _TabDef(CmTab.rules, 'Rules', Icons.tune, soon: true),
-    _TabDef(CmTab.content, 'Content', Icons.photo_library_outlined, soon: true),
+    _TabDef(CmTab.rules, 'Rules', Icons.tune),
+    _TabDef(CmTab.content, 'Content', Icons.photo_library_outlined),
   ]),
   ('Guests', [
     _TabDef(CmTab.bookings, 'Bookings', Icons.luggage_outlined),
@@ -45,7 +45,6 @@ const _groups = <(String, List<_TabDef>)>[
     _TabDef(CmTab.ical, 'iCal links', Icons.link),
   ]),
 ];
-final _allTabs = [for (final g in _groups) ...g.$2];
 
 String _ago(String? iso) {
   if (iso == null || iso.isEmpty) return 'never';
@@ -163,7 +162,6 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= 980;
-    final current = _allTabs.firstWhere((t) => t.tab == _tab);
     final props = _properties;
     final property = props?.cast<Map?>().firstWhere((p) => p?['id'] == _propertyId, orElse: () => null);
     final needsProperty = !{CmTab.overview, CmTab.sync, CmTab.ical}.contains(_tab);
@@ -175,8 +173,6 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
       body = const Center(child: CircularProgressIndicator());
     } else if (needsProperty && property == null) {
       body = _empty(Icons.holiday_village_outlined, 'No properties yet', 'Create and publish a property, then connect it to your channels here.');
-    } else if (current.soon) {
-      body = _comingSoon(current);
     } else {
       final key = ValueKey('${_tab.name}-$_propertyId');
       body = switch (_tab) {
@@ -184,7 +180,9 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
         CmTab.channels => _Channels(key: key, api: widget.api, property: property!, canWrite: _canWrite, onChanged: _loadProperties),
         CmTab.mapping => _Mapping(key: key, api: widget.api, property: property!, canWrite: _canWrite, onConnect: () => setState(() => _tab = CmTab.channels)),
         CmTab.rooms => _RoomsRates(key: key, api: widget.api, property: property!, canWrite: _canWrite, onConnect: () => setState(() => _tab = CmTab.channels)),
-        CmTab.inventory => _Inventory(key: key, api: widget.api, property: property!),
+        CmTab.inventory => _Inventory(key: key, api: widget.api, property: property!, canWrite: _canWrite),
+        CmTab.rules => _Rules(key: key, api: widget.api, property: property!, canWrite: _canWrite, onConnect: () => setState(() => _tab = CmTab.channels)),
+        CmTab.content => _Content(key: key, api: widget.api, property: property!, canWrite: _canWrite, onConnect: () => setState(() => _tab = CmTab.channels)),
         CmTab.bookings => _ChannelBookings(key: key, api: widget.api, property: property!, canWrite: _canWrite),
         CmTab.messages => _Messages(key: key, api: widget.api, property: property!, canWrite: _canWrite),
         CmTab.reviews => _Reviews(key: key, api: widget.api, property: property!, canWrite: _canWrite),
@@ -242,17 +240,6 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
           ],
         ]),
       );
-
-  Widget _comingSoon(_TabDef t) {
-    const text = {
-      CmTab.rooms: 'Room types and rate plans each channel receives, with their sync state.',
-      CmTab.rules: 'Per-channel price markups, stricter minimum stays and availability limits.',
-      CmTab.content: 'Photos, amenities, house rules and taxes as your channels show them.',
-      CmTab.bookings: 'Channel bookings with their full change history, plus Airbnb booking requests to accept or decline.',
-      CmTab.reviews: 'Guest reviews from every channel, with replies.',
-    };
-    return _empty(t.icon, '${t.label} is coming next', text[t.tab] ?? '');
-  }
 }
 
 class _TabItem extends StatelessWidget {
@@ -275,14 +262,6 @@ class _TabItem extends StatelessWidget {
           Icon(def.icon, size: 18, color: color),
           const SizedBox(width: 7),
           Text(def.label, style: AppFonts.sans(fontSize: 14, fontWeight: active ? FontWeight.w600 : FontWeight.w500, color: active ? AppTheme.forest : AppTheme.muted)),
-          if (def.soon) ...[
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(999), border: Border.all(color: const Color(0xFFDFE3D8))),
-              child: Text('Soon', style: AppFonts.sans(fontSize: 10.5, fontWeight: FontWeight.w600, color: AppTheme.hint)),
-            ),
-          ],
         ]),
       ),
     );
@@ -897,9 +876,10 @@ class _RoomsRatesState extends State<_RoomsRates> with _Loader {
 
 // ── Inventory: what channels receive, night by night ────────────────────────
 class _Inventory extends StatefulWidget {
-  const _Inventory({super.key, required this.api, required this.property});
+  const _Inventory({super.key, required this.api, required this.property, required this.canWrite});
   final ApiClient api;
   final Map property;
+  final bool canWrite;
 
   @override
   State<_Inventory> createState() => _InventoryState();
@@ -997,6 +977,7 @@ class _InventoryState extends State<_Inventory> with _Loader {
     }
 
     return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      _ChannelCheck(api: widget.api, property: widget.property, canWrite: widget.canWrite),
       Row(children: [
         IconButton(tooltip: 'Earlier', onPressed: _from.compareTo(_today) <= 0 ? null : () => _shift(-_days), icon: const Icon(Icons.chevron_left)),
         Text(dates.isEmpty ? '' : '${prettyDate(dates.first)} – ${prettyDate(dates.last)}', style: AppFonts.sans(fontWeight: FontWeight.w600)),
@@ -1755,6 +1736,679 @@ class _ReviewsState extends State<_Reviews> with _Loader {
               ],
             ]),
           ),
+      ]),
+    );
+  }
+}
+
+// ── Rules: per-channel prices, stricter stays, close-outs and caps ──────────
+const _ruleKindLabel = {
+  'channel_plan': 'Price & minimum stay',
+  'close_out': 'Close dates',
+  'max_availability': 'Limit rooms',
+  'availability_offset': 'Hold rooms back',
+};
+const _weekdays = [('mo', 'Mon'), ('tu', 'Tue'), ('we', 'Wed'), ('th', 'Thu'), ('fr', 'Fri'), ('sa', 'Sat'), ('su', 'Sun')];
+String _nightsText(num n) => '$n night${n == 1 ? '' : 's'}';
+
+String _ruleSummary(Map r) {
+  if (r['kind'] == 'channel_plan') {
+    final pct = (r['markup_percent'] as num?) ?? 0;
+    final extra = (r['extra_min_stay'] as num?) ?? 0;
+    return [
+      if (pct != 0) 'Prices ${pct > 0 ? '+' : ''}$pct%',
+      if (extra > 0) '+${_nightsText(extra)} minimum stay',
+    ].join(' · ');
+  }
+  final v = (r['value'] as num?) ?? 0;
+  final what = r['kind'] == 'close_out'
+      ? 'Closed'
+      : r['kind'] == 'max_availability'
+          ? 'At most $v room${v == 1 ? '' : 's'} for sale'
+          : '$v room${v == 1 ? '' : 's'} held back';
+  final days = ((r['days'] as List?) ?? const []).cast<String>();
+  final dayText = days.isNotEmpty && days.length < 7 ? ' · ${days.map((d) => _weekdays.firstWhere((w) => w.$1 == d).$2).join(', ')}' : '';
+  final dates = r['end_date'] != null ? '${prettyDate(r['start_date'] as String)} → ${prettyDate(r['end_date'] as String)}' : 'From ${prettyDate(r['start_date'] as String)}';
+  return '$what · $dates$dayText';
+}
+
+class _Rules extends StatefulWidget {
+  const _Rules({super.key, required this.api, required this.property, required this.canWrite, required this.onConnect});
+  final ApiClient api;
+  final Map property;
+  final bool canWrite;
+  final VoidCallback onConnect;
+
+  @override
+  State<_Rules> createState() => _RulesState();
+}
+
+class _RulesState extends State<_Rules> with _Loader {
+  bool _busy = false;
+
+  @override
+  Future fetch() => widget.api.get('$_base/rules?property_id=${widget.property['id']}');
+
+  Future<void> _edit(Map? rule) async {
+    final d = data!;
+    final channels = ((d['channels'] as List?) ?? const []).cast<Map>();
+    final rooms = ((d['rooms'] as List?) ?? const []).cast<Map>();
+    var kind = (rule?['kind'] as String?) ?? 'channel_plan';
+    var channel = '${rule?['channel_id'] ?? channels.first['id']}';
+    final markup = TextEditingController(text: rule?['markup_percent'] != null ? '${rule!['markup_percent']}' : '');
+    final extra = TextEditingController(text: (rule?['extra_min_stay'] ?? 0) == 0 ? '' : '${rule!['extra_min_stay']}');
+    final value = TextEditingController(text: '${rule?['value'] ?? 1}');
+    final start = TextEditingController(text: (rule?['start_date'] as String?) ?? ymd(DateTime.now()));
+    final end = TextEditingController(text: (rule?['end_date'] as String?) ?? '');
+    final days = <String>{...((rule?['days'] as List?) ?? const []).cast<String>()};
+    final roomIds = <int>{...((rule?['room_ids'] as List?) ?? const []).map((e) => (e as num).toInt())};
+
+    final body = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) {
+          final plan = kind == 'channel_plan';
+          return AlertDialog(
+            title: Text(rule == null ? 'New channel rule' : 'Edit rule'),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (rule == null) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: kind,
+                      isExpanded: true,
+                      decoration: const InputDecoration(labelText: 'Rule'),
+                      items: [for (final e in _ruleKindLabel.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],
+                      onChanged: (v) => set(() => kind = v ?? kind),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  DropdownButtonFormField<String>(
+                    initialValue: channel,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Channel'),
+                    items: [for (final c in channels) DropdownMenuItem(value: '${c['id']}', child: Text('${c['name']}'))],
+                    onChanged: (v) => set(() => channel = v ?? channel),
+                  ),
+                  const SizedBox(height: 12),
+                  if (plan) ...[
+                    TextField(
+                      controller: markup,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                      decoration: const InputDecoration(labelText: 'Change prices by (%)', helperText: 'For example 15 to charge 15% more, or -10 for 10% less.'),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: extra,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(labelText: 'Extra nights on minimum stay', helperText: 'Added to your Calendar minimum stay, for this channel only.'),
+                    ),
+                  ] else ...[
+                    if (kind != 'close_out') ...[
+                      TextField(
+                        controller: value,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(labelText: kind == 'max_availability' ? 'Most rooms to sell on this channel' : 'Rooms to hold back from this channel'),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    Row(children: [
+                      Expanded(child: TextField(controller: start, decoration: const InputDecoration(labelText: 'From (YYYY-MM-DD)'))),
+                      const SizedBox(width: 10),
+                      Expanded(child: TextField(controller: end, decoration: const InputDecoration(labelText: 'Until (optional)'))),
+                    ]),
+                    const SizedBox(height: 12),
+                    Text('Days (none picked = every day)', style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
+                    const SizedBox(height: 6),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final (k, l) in _weekdays)
+                        FilterChip(label: Text(l), selected: days.contains(k), showCheckmark: false, onSelected: (on) => set(() => on ? days.add(k) : days.remove(k))),
+                    ]),
+                    if (rooms.length > 1) ...[
+                      const SizedBox(height: 12),
+                      Text('Rooms (none picked = all rooms)', style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
+                      const SizedBox(height: 6),
+                      Wrap(spacing: 6, runSpacing: 6, children: [
+                        for (final r in rooms)
+                          FilterChip(
+                            label: Text('${r['name']}'),
+                            selected: roomIds.contains((r['id'] as num).toInt()),
+                            showCheckmark: false,
+                            onSelected: (on) => set(() => on ? roomIds.add((r['id'] as num).toInt()) : roomIds.remove((r['id'] as num).toInt())),
+                          ),
+                      ]),
+                    ],
+                  ],
+                ]),
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, <String, dynamic>{
+                  'kind': kind,
+                  'channel_id': channel,
+                  if (plan) ...{
+                    'markup_percent': double.tryParse(markup.text.trim()) ?? 0,
+                    'extra_min_stay': int.tryParse(extra.text.trim()) ?? 0,
+                  } else ...{
+                    'start_date': start.text.trim(),
+                    'end_date': end.text.trim().isEmpty ? null : end.text.trim(),
+                    'days': days.toList(),
+                    'room_ids': roomIds.toList(),
+                    if (kind != 'close_out') 'value': int.tryParse(value.text.trim()) ?? -1,
+                  },
+                }),
+                child: Text(rule == null ? 'Add rule' : 'Save'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (body == null) return;
+    setState(() => _busy = true);
+    try {
+      final saved = (rule == null
+          ? await widget.api.post('$_base/rules', {...body, 'property_id': widget.property['id']})
+          : await widget.api.put('$_base/rules/${rule['id']}', body)) as Map;
+      if (mounted) showSnack(context, saved['status'] == 'sent' ? 'Sent to ${saved['channel']}' : "Saved, but ${saved['channel']} didn't accept it yet");
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _remove(Map rule) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove this rule?'),
+        content: Text('${rule['channel']} goes back to your normal prices and availability.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text('Remove', style: AppFonts.sans(color: AppTheme.danger))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    setState(() => _busy = true);
+    try {
+      await widget.api.delete('$_base/rules/${rule['id']}');
+      if (mounted) showSnack(context, 'Rule removed');
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    final d = data!;
+    if (d['configured'] != true) return ListView(children: [_notConfigured()]);
+    final channels = ((d['channels'] as List?) ?? const []).cast<Map>();
+    final rooms = ((d['rooms'] as List?) ?? const []).cast<Map>();
+    final rules = ((d['rules'] as List?) ?? const []).cast<Map>();
+    if (d['connected'] != true || channels.isEmpty) {
+      return _empty(Icons.tune, 'Connect a channel first', 'Rules change prices, minimum stays and availability on one channel without touching the others.',
+          action: widget.canWrite ? OutlinedButton(onPressed: widget.onConnect, child: const Text('Go to Channels')) : null);
+    }
+    return RefreshIndicator(
+      onRefresh: load,
+      child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+        Row(children: [
+          Expanded(child: Text('Rules apply to one channel only. Your Calendar prices and rules stay the base for every channel.', style: AppFonts.sans(color: AppTheme.muted))),
+          if (widget.canWrite) ...[
+            const SizedBox(width: 12),
+            SizedBox(width: 150, child: ElevatedButton.icon(onPressed: _busy ? null : () => _edit(null), icon: const Icon(Icons.add, size: 18), label: const Text('New rule'))),
+          ],
+        ]),
+        const SizedBox(height: 12),
+        if (rules.isEmpty)
+          _empty(Icons.tune, 'No channel rules yet', 'For example: Airbnb prices 15% higher, two extra nights on Booking.com, or close Expedia over a festival weekend.')
+        else
+          LayoutBuilder(builder: (context, c) {
+            final cols = (c.maxWidth / 360).floor().clamp(1, 3);
+            final w = (c.maxWidth - (cols - 1) * 12) / cols;
+            return Wrap(spacing: 12, runSpacing: 12, children: [
+              for (final r in rules)
+                Container(
+                  width: w,
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+                  decoration: _cardBox(),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      _channelMark(r['channel_code'] as String?),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('${r['channel']} · ${_ruleKindLabel[r['kind']] ?? r['kind']}', style: AppFonts.sans(fontWeight: FontWeight.w700)),
+                          Text(_ruleSummary(r), style: AppFonts.sans(fontSize: 13.5, color: AppTheme.muted)),
+                          if (r['kind'] != 'channel_plan' && ((r['rooms'] as List?) ?? const []).length < rooms.length)
+                            Text(((r['rooms'] as List?) ?? const []).join(', '), style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
+                        ]),
+                      ),
+                      r['status'] == 'sent' ? _pill(_Tone.ok, 'Live') : r['status'] == 'failed' ? _pill(_Tone.bad, 'Not sent') : _pill(_Tone.warn, 'Sending'),
+                    ]),
+                    if (r['error'] != null && r['status'] != 'sent')
+                      Padding(padding: const EdgeInsets.only(top: 8), child: Text('${r['error']}', style: AppFonts.sans(fontSize: 13, color: AppTheme.danger))),
+                    if (r['kind'] == 'channel_plan' && ((r['rate_plans'] as List?) ?? const []).isNotEmpty)
+                      Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(color: AppTheme.canvas, borderRadius: BorderRadius.circular(10)),
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          const Icon(Icons.info_outline, size: 16, color: AppTheme.muted),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              "In ${r['channel']}'s settings (Channels tab), map your rooms to: ${((r['rate_plans'] as List).cast<Map>()).map((p) => '“${p['title']}”').join(', ')}.",
+                              style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted),
+                            ),
+                          ),
+                        ]),
+                      ),
+                    if (widget.canWrite) ...[
+                      const SizedBox(height: 10),
+                      Wrap(spacing: 6, children: [
+                        OutlinedButton.icon(onPressed: _busy ? null : () => _edit(r), icon: const Icon(Icons.edit_outlined, size: 16), label: Text(r['status'] == 'failed' ? 'Edit & send again' : 'Edit')),
+                        TextButton(onPressed: _busy ? null : () => _remove(r), child: Text('Remove', style: AppFonts.sans(color: AppTheme.danger))),
+                      ]),
+                    ],
+                  ]),
+                ),
+            ]);
+          }),
+      ]),
+    );
+  }
+}
+
+// ── Content: what channels show on the listing ──────────────────────────────
+const _contentLabel = {'photos': 'Photos', 'amenities': 'Amenities', 'policy': 'House rules & policy', 'taxes': 'Taxes & fees'};
+const _taxTypes = [('tax', 'Tax'), ('fee', 'Fee'), ('city_tax', 'City tax')];
+const _taxLogic = [
+  ('percent', '% of the price'),
+  ('per_night', 'Per night'),
+  ('per_booking', 'Per booking'),
+  ('per_person_per_night', 'Per guest per night'),
+  ('per_person', 'Per guest'),
+];
+
+class _Content extends StatefulWidget {
+  const _Content({super.key, required this.api, required this.property, required this.canWrite, required this.onConnect});
+  final ApiClient api;
+  final Map property;
+  final bool canWrite;
+  final VoidCallback onConnect;
+
+  @override
+  State<_Content> createState() => _ContentState();
+}
+
+class _ContentState extends State<_Content> with _Loader {
+  String? _busy;
+
+  @override
+  Future fetch() => widget.api.get('$_base/content?property_id=${widget.property['id']}');
+
+  Future<void> _push(List<String> sections) async {
+    setState(() => _busy = sections.length > 1 ? 'all' : sections.first);
+    try {
+      final r = (await widget.api.post('$_base/content/push', {'property_id': widget.property['id'], 'sections': sections})) as Map;
+      final failed = ((r['results'] as Map?) ?? const {}).entries.where((e) => (e.value as Map)['ok'] != true).map((e) => _contentLabel[e.key]!.toLowerCase()).toList();
+      if (mounted) showSnack(context, failed.isEmpty ? 'Sent to your channels' : "Couldn't send ${failed.join(', ')}");
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _editTaxes() async {
+    final rows = (((data!['taxes'] as Map)['items'] as List?) ?? const [])
+        .cast<Map>()
+        .map((t) => {'title': TextEditingController(text: '${t['title']}'), 'type': t['type'], 'logic': t['logic'], 'rate': TextEditingController(text: '${t['rate']}'), 'is_inclusive': t['is_inclusive'] == true})
+        .toList();
+    final out = await showDialog<List<Map<String, dynamic>>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, set) => AlertDialog(
+          title: const Text('Taxes & fees'),
+          content: SizedBox(
+            width: 560,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (rows.isEmpty) Text('No taxes or fees. Add one if your channels should charge it.', style: AppFonts.sans(color: AppTheme.muted)),
+                for (final (i, t) in rows.indexed)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                      SizedBox(width: 150, child: TextField(controller: t['title'] as TextEditingController, decoration: const InputDecoration(labelText: 'Name', isDense: true))),
+                      SizedBox(
+                        width: 110,
+                        child: DropdownButtonFormField<String>(
+                          initialValue: t['type'] as String,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Type', isDense: true),
+                          items: [for (final (v, l) in _taxTypes) DropdownMenuItem(value: v, child: Text(l))],
+                          onChanged: (v) => set(() => t['type'] = v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 170,
+                        child: DropdownButtonFormField<String>(
+                          initialValue: t['logic'] as String,
+                          isExpanded: true,
+                          decoration: const InputDecoration(labelText: 'Charged', isDense: true),
+                          items: [for (final (v, l) in _taxLogic) DropdownMenuItem(value: v, child: Text(l))],
+                          onChanged: (v) => set(() => t['logic'] = v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 80,
+                        child: TextField(
+                          controller: t['rate'] as TextEditingController,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          decoration: InputDecoration(labelText: t['logic'] == 'percent' ? '%' : 'Amount', isDense: true),
+                        ),
+                      ),
+                      Row(mainAxisSize: MainAxisSize.min, children: [
+                        Checkbox(value: t['is_inclusive'] as bool, onChanged: (v) => set(() => t['is_inclusive'] = v ?? false)),
+                        const Text('In the price'),
+                      ]),
+                      IconButton(tooltip: 'Remove', onPressed: () => set(() => rows.removeAt(i)), icon: const Icon(Icons.delete_outline)),
+                    ]),
+                  ),
+                OutlinedButton.icon(
+                  onPressed: () => set(() => rows.add({'title': TextEditingController(), 'type': 'tax', 'logic': 'percent', 'rate': TextEditingController(), 'is_inclusive': false})),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Add tax or fee'),
+                ),
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, [
+                for (final t in rows)
+                  {
+                    'title': (t['title'] as TextEditingController).text.trim(),
+                    'type': t['type'],
+                    'logic': t['logic'],
+                    'rate': double.tryParse((t['rate'] as TextEditingController).text.trim()) ?? -1,
+                    'is_inclusive': t['is_inclusive'],
+                  },
+              ]),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (out == null) return;
+    try {
+      await widget.api.put('$_base/content/taxes', {'property_id': widget.property['id'], 'taxes': out});
+      if (mounted) showSnack(context, 'Taxes saved. Send them to update your channels.');
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    }
+  }
+
+  Widget _status(Map? s) {
+    if (s == null) return _pill(_Tone.idle, 'Not sent yet');
+    final failed = s['error'] != null && (s['sent_at'] == null || '${s['failed_at']}'.compareTo('${s['sent_at']}') > 0);
+    return failed ? _pill(_Tone.bad, 'Not sent') : _pill(_Tone.ok, 'Sent ${_ago(s['sent_at'] as String?)}');
+  }
+
+  Widget _section(String key, Widget child, {Widget? extra}) {
+    final s = (data![key] as Map)['status'] as Map?;
+    final failed = s != null && s['error'] != null && (s['sent_at'] == null || '${s['failed_at']}'.compareTo('${s['sent_at']}') > 0);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+      decoration: _cardBox(),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Expanded(child: Text(_contentLabel[key]!, style: AppFonts.sans(fontWeight: FontWeight.w700, fontSize: 16))),
+          _status(s),
+          if (extra != null) ...[const SizedBox(width: 8), extra],
+          if (widget.canWrite && data!['connected'] == true)
+            TextButton.icon(onPressed: _busy != null ? null : () => _push([key]), icon: const Icon(Icons.sync, size: 18), label: Text(_busy == key ? 'Sending…' : 'Send')),
+        ]),
+        if (failed) Text('${s['error']}', style: AppFonts.sans(fontSize: 13, color: AppTheme.danger)),
+        const SizedBox(height: 10),
+        child,
+      ]),
+    );
+  }
+
+  Widget _kv(String k, String v) => SizedBox(
+        width: 180,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(k, style: AppFonts.sans(fontSize: 12, color: AppTheme.muted)),
+          Text(v, style: AppFonts.sans(fontWeight: FontWeight.w600)),
+        ]),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    final d = data!;
+    if (d['configured'] != true) return ListView(children: [_notConfigured()]);
+    final connected = d['connected'] == true;
+    final photos = (((d['photos'] as Map)['items'] as List?) ?? const []).cast<String>();
+    final amen = d['amenities'] as Map;
+    final matched = ((amen['matched'] as List?) ?? const []).cast<Map>();
+    final unmatched = ((amen['unmatched'] as List?) ?? const []).cast<String>();
+    final policy = ((d['policy'] as Map)['values'] as Map?) ?? const {};
+    final taxes = (((d['taxes'] as Map)['items'] as List?) ?? const []).cast<Map>();
+    return RefreshIndicator(
+      onRefresh: load,
+      child: ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+        if (!connected) ...[
+          _banner('This is what channels will show once you connect one.'),
+          const SizedBox(height: 12),
+        ],
+        Row(children: [
+          Expanded(child: Text('Your listing details come from the property itself. Edit them in Properties, then send them here.', style: AppFonts.sans(color: AppTheme.muted))),
+          if (widget.canWrite && connected) ...[
+            const SizedBox(width: 12),
+            SizedBox(
+              width: 200,
+              child: ElevatedButton.icon(
+                onPressed: _busy != null ? null : () => _push(const ['photos', 'amenities', 'policy', 'taxes']),
+                icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                label: Text(_busy == 'all' ? 'Sending…' : 'Send everything'),
+              ),
+            ),
+          ],
+        ]),
+        const SizedBox(height: 12),
+        _section(
+          'photos',
+          photos.isEmpty
+              ? Text('No photos yet. Add some to the property; channels need at least a few.', style: AppFonts.sans(color: AppTheme.muted))
+              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final (i, p) in photos.indexed)
+                      Container(
+                        width: 120,
+                        height: 90,
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: i == 0 ? AppTheme.forest : const Color(0xFFDFE3D8), width: i == 0 ? 2 : 1)),
+                        child: Image.network(p.startsWith('http') ? p : '${ApiConfig.baseUrl}$p', fit: BoxFit.cover, errorBuilder: (context, error, stack) => const Icon(Icons.image_outlined, color: AppTheme.hint)),
+                      ),
+                  ]),
+                  const SizedBox(height: 6),
+                  Text('${photos.length} photo${photos.length == 1 ? '' : 's'}, cover first', style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
+                ]),
+        ),
+        _section(
+          'amenities',
+          Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            if (amen['error'] != null) Text("Couldn't load the channel amenity list: ${amen['error']}", style: AppFonts.sans(fontSize: 13, color: AppTheme.danger)),
+            if (matched.isEmpty && unmatched.isEmpty) Text('No amenities on this property yet.', style: AppFonts.sans(color: AppTheme.muted)),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final m in matched) Chip(avatar: const Icon(Icons.check, size: 16), label: Text('${m['name']}')),
+            ]),
+            if (unmatched.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('Channels have no match for: ${unmatched.join(', ')}. Mention these in your description instead.', style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted)),
+              ),
+          ]),
+        ),
+        _section(
+          'policy',
+          Wrap(spacing: 12, runSpacing: 12, children: [
+            _kv('Check-in / out', '${policy['checkin_time']} / ${policy['checkout_time']}'),
+            _kv('Most guests', '${policy['max_count_of_guests']}'),
+            _kv('Pets', policy['pets_policy'] == 'allowed' ? 'Allowed' : 'Not allowed'),
+            _kv('Smoking', policy['smoking_policy'] == 'allowed' ? 'Allowed' : 'Not allowed'),
+            _kv('Children', policy['is_adults_only'] == true ? 'Adults only' : 'Welcome'),
+            _kv('Wi-Fi / parking', '${policy['internet_access_type'] == 'wifi' ? 'Free Wi-Fi' : 'No Wi-Fi'} · ${policy['parking_type'] == 'on_site' ? 'Free parking' : 'No parking'}'),
+          ]),
+        ),
+        _section(
+          'taxes',
+          taxes.isEmpty
+              ? Text('No taxes or fees. Channels show your prices as they are.', style: AppFonts.sans(color: AppTheme.muted))
+              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  for (final t in taxes)
+                    Text.rich(TextSpan(children: [
+                      TextSpan(text: '${t['title']}  ', style: AppFonts.sans(fontWeight: FontWeight.w600)),
+                      TextSpan(
+                        text: '${t['logic'] == 'percent' ? '${t['rate']}%' : '${money(t['rate'] as num)} ${_taxLogic.firstWhere((l) => l.$1 == t['logic'], orElse: () => ('', '')).$2.toLowerCase()}'} · ${t['is_inclusive'] == true ? 'included in the price' : 'added on top'}',
+                        style: AppFonts.sans(color: AppTheme.muted),
+                      ),
+                    ])),
+                ]),
+          extra: widget.canWrite ? OutlinedButton.icon(onPressed: _editTaxes, icon: const Icon(Icons.edit_outlined, size: 16), label: const Text('Edit')) : null,
+        ),
+      ]),
+    );
+  }
+}
+
+// ── Channel check: do channels hold what Bleiben holds? ─────────────────────
+class _ChannelCheck extends StatefulWidget {
+  const _ChannelCheck({required this.api, required this.property, required this.canWrite});
+  final ApiClient api;
+  final Map property;
+  final bool canWrite;
+
+  @override
+  State<_ChannelCheck> createState() => _ChannelCheckState();
+}
+
+class _ChannelCheckState extends State<_ChannelCheck> with _Loader {
+  String? _busy;
+  bool _open = false;
+
+  @override
+  Future fetch() => widget.api.get('$_base/reconcile?property_id=${widget.property['id']}');
+
+  Future<void> _run() async {
+    setState(() => _busy = 'run');
+    try {
+      final r = (((await widget.api.post('$_base/reconcile', {'property_id': widget.property['id']})) as Map)['result'] as Map);
+      final total = (r['total'] as num?) ?? 0;
+      if (mounted) showSnack(context, r['error'] != null ? "Couldn't reach your channels" : total > 0 ? 'Channels differ on ${_nightsText(total)}' : 'Channels match Bleiben');
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  Future<void> _fix() async {
+    setState(() => _busy = 'fix');
+    try {
+      await widget.api.post('$_base/reconcile/fix', {'property_id': widget.property['id']});
+      if (mounted) showSnack(context, "Bleiben's values sent again");
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  String _val(String field, Object? v) {
+    if (v == null) return '—';
+    if (field == 'rate') return money(num.tryParse('$v') ?? 0);
+    if (v is bool) return v ? 'yes' : 'no';
+    return '$v';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final d = data;
+    if (d == null || d['configured'] != true || d['connected'] != true) return const SizedBox.shrink();
+    final r = d['result'] as Map?;
+    final total = (r?['total'] as num?) ?? 0;
+    final fixed = r?['fixed_at'] != null && '${r!['fixed_at']}'.compareTo('${r['checked_at']}') > 0;
+    final tone = r == null ? _Tone.idle : r['error'] != null ? _Tone.bad : total > 0 && !fixed ? _Tone.warn : _Tone.ok;
+    final text = r == null
+        ? 'Not checked yet. It runs every night.'
+        : r['error'] != null
+            ? 'Last check failed: ${r['error']}'
+            : total == 0
+                ? 'Channels match Bleiben for the next 12 months · checked ${_ago(r['checked_at'] as String?)}'
+                : fixed
+                    ? "${_nightsText(total)} were different; Bleiben's values were sent again ${_ago(r['fixed_at'] as String?)}"
+                    : 'Channels differ on ${_nightsText(total)} · checked ${_ago(r['checked_at'] as String?)}';
+    final color = switch (tone) { _Tone.ok => AppTheme.forest, _Tone.bad => AppTheme.danger, _Tone.warn => AppTheme.warningInk, _ => AppTheme.hint };
+    final rooms = ((r?['rooms'] as List?) ?? const []).cast<Map>().where((x) => ((x['mismatched_nights'] as num?) ?? 0) > 0).toList();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+      decoration: _cardBox().copyWith(border: Border(left: BorderSide(color: color, width: 3))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Icon(tone == _Tone.ok ? Icons.verified_outlined : tone == _Tone.idle ? Icons.fact_check_outlined : Icons.report_outlined, color: color),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('Channel check', style: AppFonts.sans(fontWeight: FontWeight.w700)),
+              Text(text, style: AppFonts.sans(fontSize: 13.5, color: AppTheme.muted)),
+            ]),
+          ),
+          if (total > 0 && !fixed) TextButton(onPressed: () => setState(() => _open = !_open), child: Text(_open ? 'Hide' : 'Details')),
+          if (widget.canWrite && total > 0 && !fixed) SizedBox(width: 210, child: ElevatedButton(onPressed: _busy != null ? null : _fix, child: Text(_busy == 'fix' ? 'Sending…' : "Send Bleiben's values"))),
+          if (widget.canWrite)
+            OutlinedButton.icon(onPressed: _busy != null ? null : _run, icon: const Icon(Icons.fact_check_outlined, size: 18), label: Text(_busy == 'run' ? 'Checking…' : 'Check now')),
+        ]),
+        if (_open && total > 0 && !fixed)
+          for (final x in rooms)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${x['name']} · ${x['mismatched_nights']} nights (${prettyDate(x['from'] as String)} → ${prettyDate(x['to'] as String)}) · ${((x['fields'] as List?) ?? const []).join(', ')}',
+                    style: AppFonts.sans(fontWeight: FontWeight.w600, fontSize: 13.5)),
+                Text(
+                  ((x['examples'] as List?) ?? const [])
+                      .cast<Map>()
+                      .take(3)
+                      .map((e) => '${prettyDate(e['date'] as String)} ${'${e['label']}'.toLowerCase()}: Bleiben ${_val('${e['field']}', e['ours'])}, channel ${_val('${e['field']}', e['theirs'])}')
+                      .join(' · '),
+                  style: AppFonts.sans(fontSize: 12.5, color: AppTheme.muted),
+                ),
+              ]),
+            ),
       ]),
     );
   }

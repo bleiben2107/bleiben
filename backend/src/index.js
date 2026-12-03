@@ -7,6 +7,7 @@ import { billingReminders } from "./routes/billing.js";
 import { syncDueConnections } from "./routes/channels.js";
 import { createMailer, createSmsSender } from "./messaging.js";
 import { createChannexClient } from "./channex/client.js";
+import { reconcileDueProperties } from "./channex/manage.js";
 import { createAriOutbox, pollBookingFeed } from "./channex/service.js";
 
 let db;
@@ -54,6 +55,21 @@ setInterval(async () => {
     pollingFeed = false;
   }
 }, 60_000).unref();
+
+// Nightly check that channels hold Bleiben's prices, availability and stay
+// rules (each connected property about once a day; mismatches raise an alert).
+let reconciling = false;
+setInterval(async () => {
+  if (reconciling) return;
+  reconciling = true;
+  try {
+    await reconcileDueProperties(db, channex);
+  } catch (err) {
+    console.error("[channex-reconcile]", err.message);
+  } finally {
+    reconciling = false;
+  }
+}, 60 * 60_000).unref();
 
 // iCal calendar sync (each connection every 30 min, backoff on errors) and
 // subscription reminders (trial/plan ending, read-only grace).
