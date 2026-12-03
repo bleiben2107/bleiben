@@ -151,9 +151,9 @@ Nothing existing is removed. iCal, direct bookings, Razorpay, roles and billing 
 | Phase | Scope | Est. |
 |---|---|---|
 | 0 | Channex staging key in backend `.env`; run `/status`; set global webhook with HMAC | 0.5 day |
-| 1 | Backend reliability: feed poll, outbox race fix, backoff/failed state, webhook inbox | 2–3 days |
-| 2 | Channel Manager shell (left rail + property picker) + **Overview**, **Channels** (iframe connect), **Mapping**, **Sync log** — web + Flutter | 1.5 weeks |
-| 3 | **Rooms & rates**, **Inventory** (OTA view) + Calendar restrictions (min/max stay, stop-sell, CTA, CTD) | 1.5 weeks |
+| 1 ✅ | Backend reliability: feed poll, outbox race fix, backoff/failed state, webhook inbox | 2–3 days |
+| 2 ✅ | Channel Manager shell (tab bar + property picker) + **Overview**, **Channels** (iframe connect), **Mapping**, **Sync log** — web + Flutter | 1.5 weeks |
+| 3 ✅ | **Rooms & rates**, **Inventory** (OTA view) + Calendar restrictions (min/max stay, stop-sell, CTA, CTD) | 1.5 weeks |
 | 4 | **Bookings** (revisions, Airbnb requests), **Messages**, **Reviews** | 2 weeks |
 | 5 | **Rules** (markups, per-channel min stay, availability rules), **Content** (photos, facilities, policies, taxes), reconciliation jobs | 1.5 weeks |
 | 6 | Airbnb + Booking.com test accounts, Channex certification, pilot | 1–2 weeks |

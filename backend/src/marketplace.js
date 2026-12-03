@@ -1,4 +1,4 @@
-import { addDays, assertAvailable, nights, quote, roomBasePrice, roomNights, todayStr } from "./bookings/core.js";
+import { addDays, assertAvailable, assertStayRules, nights, quote, roomBasePrice, roomNights, todayStr } from "./bookings/core.js";
 import { entitlement } from "./billing/subscription.js";
 
 /**
@@ -81,6 +81,7 @@ async function bestQuote(db, p, rooms, checkIn, checkOut, guestCount) {
     if (guestCount > (r.maxAdults ?? 2) + (r.maxChildren ?? 0)) continue;
     try {
       const snap = await assertAvailable(db, r, p, checkIn, checkOut);
+      await assertStayRules(db, r, checkIn, checkOut);
       const q = quote(r, p, snap, guestCount);
       if (!best || q.total < best.total) best = { room_id: r.id, nights: q.nights, total: q.total, per_night: Math.round(q.total / Math.max(1, q.nights)) };
     } catch {

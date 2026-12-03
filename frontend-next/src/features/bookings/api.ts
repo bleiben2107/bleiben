@@ -87,6 +87,34 @@ export interface CalendarCell {
   blockReason: string | null;
   blockNotes: string | null;
   available: number;
+  /** Stay rules; max 0 = no maximum. */
+  minStay: number;
+  maxStay: number;
+  stopSell: boolean;
+  closedToArrival: boolean;
+  closedToDeparture: boolean;
+  customRules: boolean;
+}
+
+export interface StayRulesPatch {
+  minStay?: number | null;
+  maxStay?: number | null;
+  stopSell?: boolean;
+  closedToArrival?: boolean;
+  closedToDeparture?: boolean;
+}
+
+/** Short summary of a night's stay rules, e.g. "Min 2 nights · No check-in". Empty when none. */
+export function stayRulesText(c: CalendarCell): string {
+  return [
+    c.stopSell ? "Closed to bookings" : "",
+    c.minStay > 1 ? `Min ${c.minStay} nights` : "",
+    c.maxStay > 0 ? `Max ${c.maxStay} nights` : "",
+    c.closedToArrival ? "No check-in" : "",
+    c.closedToDeparture ? "No check-out" : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 const cellFromJson = (j: Json): CalendarCell => ({
   date: j.date,
@@ -98,6 +126,12 @@ const cellFromJson = (j: Json): CalendarCell => ({
   blockReason: j.block_reason ?? null,
   blockNotes: j.block_notes ?? null,
   available: Number(j.available),
+  minStay: Number(j.min_stay ?? 1),
+  maxStay: Number(j.max_stay ?? 0),
+  stopSell: j.stop_sell ?? false,
+  closedToArrival: j.closed_to_arrival ?? false,
+  closedToDeparture: j.closed_to_departure ?? false,
+  customRules: j.custom_rules ?? false,
 });
 
 export interface BookingBar {
@@ -313,6 +347,19 @@ export class BookingsApi {
       ...(o.percent != null ? { percent: o.percent } : {}),
       ...(o.days ? { days_of_week: o.days } : {}),
     });
+    return Number(r.updated);
+  }
+
+  /** Stay rules for the nights; send only what changes, or `clear` to remove them all. */
+  async setStayRules(roomIds: number[], from: string, to: string, o: StayRulesPatch & { clear?: boolean; days?: number[] | null }): Promise<number> {
+    const body: Json = { room_ids: roomIds, from, to, ...(o.days ? { days_of_week: o.days } : {}) };
+    if (o.clear) body.clear = true;
+    if (o.minStay !== undefined) body.min_stay = o.minStay;
+    if (o.maxStay !== undefined) body.max_stay = o.maxStay;
+    if (o.stopSell !== undefined) body.stop_sell = o.stopSell;
+    if (o.closedToArrival !== undefined) body.closed_to_arrival = o.closedToArrival;
+    if (o.closedToDeparture !== undefined) body.closed_to_departure = o.closedToDeparture;
+    const r = await this.api.put("/api/calendar/rules", body);
     return Number(r.updated);
   }
 

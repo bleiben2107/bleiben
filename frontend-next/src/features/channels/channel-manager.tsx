@@ -1,11 +1,13 @@
 "use client";
 
 import React, { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useApp } from "@/components/app-provider";
 import { Button, Empty, ErrorBox, Icon, IconButton, Loading, SelectField, useWidth } from "@/components/ui";
 import type { ApiClient, Json } from "@/lib/api";
 import type { Membership } from "@/lib/auth";
-import { BookingsApi, money, prettyDate } from "../bookings/api";
+import { addDays, ymd } from "@/lib/dates";
+import { BookingsApi, money, parseYmd, prettyDate } from "../bookings/api";
 import { errorText } from "../bookings/dialogs";
 import { IcalChannels } from "./channels-screen";
 
@@ -27,7 +29,7 @@ const GROUPS: { title: string; tabs: TabDef[] }[] = [
   {
     title: "Distribution",
     tabs: [
-      { key: "rooms", label: "Rooms & rates", icon: "bed", soon: true },
+      { key: "rooms", label: "Rooms & rates", icon: "bed" },
       { key: "inventory", label: "Inventory", icon: "calendar_view_month" },
       { key: "rules", label: "Rules", icon: "tune", soon: true },
       { key: "content", label: "Content", icon: "photo_library", soon: true },
@@ -129,7 +131,8 @@ export function ChannelsScreen({ api, bookings, membership }: { api: ApiClient; 
   else if (tab === "overview") body = <Overview api={api} onOpen={setTab} />;
   else if (tab === "channels") body = <Channels api={api} property={property!} canWrite={canWrite} onChanged={loadProperties} />;
   else if (tab === "mapping") body = <Mapping api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
-  else if (tab === "inventory") body = <Embedded api={api} property={property!} screen="inventory" canWrite={canWrite} title="What your channels see" text="Availability, prices and stay rules per date, exactly as your channels receive them. Change them in Calendar — updates reach every channel automatically." />;
+  else if (tab === "rooms") body = <RoomsRates api={api} property={property!} canWrite={canWrite} onConnect={() => setTab("channels")} />;
+  else if (tab === "inventory") body = <Inventory api={api} property={property!} />;
   else if (tab === "messages") body = <Embedded api={api} property={property!} screen="messages" canWrite={canWrite} title="Guest messages from your channels" text="Chat with Airbnb and Booking.com guests without leaving Bleiben." />;
   else body = <SyncLog api={api} propertyId={null} canWrite={canWrite} />;
 
@@ -503,7 +506,200 @@ function Mapping({ api, property, canWrite, onConnect }: { api: ApiClient; prope
   );
 }
 
-// ── Embedded screens (Inventory, Messages) ──────────────────────────────────
+const nightsText = (n: number) => `${n} night${n === 1 ? "" : "s"}`;
+
+// ── Rooms & rates ───────────────────────────────────────────────────────────
+function RoomsRates({ api, property, canWrite, onConnect }: { api: ApiClient; property: Json; canWrite: boolean; onConnect: () => void }) {
+  const app = useApp();
+  const router = useRouter();
+  const [busy, setBusy] = useState<number | null>(null);
+  const { data, error, load } = useLoad(() => api.get(`${BASE}/rooms-rates?property_id=${property.id}`), [api, property.id]);
+  if (error) return <ErrorBox message={error} onRetry={load} />;
+  if (!data) return <Loading />;
+  if (!data.configured) return <NotConfigured />;
+  const rooms = (data.rooms as Json[]) ?? [];
+  const connected = !!data.property.connected;
+
+  const resend = async (room: Json) => {
+    setBusy(room.id);
+    try {
+      await api.post(`${BASE}/rooms/${room.id}/resend`, {});
+      app.snack(`${room.name}: next 12 months sent to your channels`);
+      load();
+    } catch (e) {
+      app.snack(errorText(e));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="col" style={{ gap: 12 }}>
+      {!connected ? (
+        <div className="cm-banner">
+          <Icon name="info" color="var(--warning-ink)" />
+          <div className="grow">These rooms aren&apos;t on any channel yet. Connect a channel and they&apos;re sent automatically.</div>
+          {canWrite ? (
+            <Button small kind="outline" onClick={onConnect}>
+              Go to Channels
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      <div className="cm-rooms">
+        {rooms.map((r) => {
+          const n = r.next_30 as Json;
+          const range = n.min_price === n.max_price ? money(n.min_price) : `${money(n.min_price)} – ${money(n.max_price)}`;
+          const status = !connected ? <Pill tone="idle">Not connected</Pill> : r.failed > 0 ? <Pill tone="bad">{`${r.failed} failed`}</Pill> : r.pending > 0 ? <Pill tone="warn">Sending</Pill> : r.synced ? <Pill tone="ok">In sync</Pill> : <Pill tone="warn">Not sent yet</Pill>;
+          return (
+            <div key={r.id} className="card cm-room">
+              <div className="row" style={{ gap: 10, alignItems: "flex-start" }}>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div style={{ fontWeight: 700, fontSize: 16 }}>{r.name}</div>
+                  <div className="muted" style={{ fontSize: 13 }}>{`${r.units} unit${r.units === 1 ? "" : "s"} · up to ${r.max_guests} guests · rate plan “${r.rate_plan}”`}</div>
+                </div>
+                {status}
+              </div>
+              <div className="cm-room-grid">
+                <div>
+                  <div className="cm-k">Base price</div>
+                  <div className="cm-v">{`${money(r.base_price)} / night`}</div>
+                </div>
+                <div>
+                  <div className="cm-k">Next 30 days</div>
+                  <div className="cm-v">{range}</div>
+                </div>
+                <div>
+                  <div className="cm-k">Custom prices</div>
+                  <div className="cm-v">{nightsText(n.custom_price_nights)}</div>
+                </div>
+                <div>
+                  <div className="cm-k">Stay rules</div>
+                  <div className="cm-v">{n.rule_nights ? `${nightsText(n.rule_nights)}${n.stop_sell_nights ? ` · ${n.stop_sell_nights} closed` : ""}` : "None"}</div>
+                </div>
+                <div>
+                  <div className="cm-k">Blocked / sold out</div>
+                  <div className="cm-v">{`${n.blocked_nights} / ${n.sold_out_nights} nights`}</div>
+                </div>
+                <div>
+                  <div className="cm-k">Last sent</div>
+                  <div className="cm-v">{ago(r.last_sent_at)}</div>
+                </div>
+              </div>
+              <div className="row" style={{ gap: 8, marginTop: 12 }}>
+                <Button small kind="outline" icon="edit_calendar" onClick={() => router.push("/host/calendar")}>
+                  Edit in Calendar
+                </Button>
+                {canWrite && connected ? (
+                  <Button small kind="text" icon="sync" disabled={busy != null} onClick={() => resend(r)}>
+                    {busy === r.id ? "Sending…" : "Send again"}
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      {rooms.length === 0 ? <Empty icon="bed" title="No rooms yet" subtitle="Add rooms to this property and they appear here." /> : null}
+      <div className="muted" style={{ fontSize: 13 }}>Prices, blocks and stay rules are set in Calendar. Every change reaches your channels within a minute.</div>
+    </div>
+  );
+}
+
+// ── Inventory: what channels receive, night by night ────────────────────────
+function Inventory({ api, property }: { api: ApiClient; property: Json }) {
+  const today = ymd(new Date());
+  const [from, setFrom] = useState(today);
+  const days = 14;
+  const { data, error, load } = useLoad(() => api.get(`${BASE}/inventory?property_id=${property.id}&from=${from}&days=${days}`), [api, property.id, from]);
+  if (error) return <ErrorBox message={error} onRetry={load} />;
+  if (!data) return <Loading />;
+  if (!data.configured) return <NotConfigured />;
+  const rooms = (data.rooms as Json[]) ?? [];
+  const dates: string[] = rooms[0] ? (rooms[0].cells as Json[]).map((c) => c.date) : [];
+  const shift = (n: number) => {
+    const next = ymd(addDays(parseYmd(from), n));
+    setFrom(next < today ? today : next);
+  };
+  const flags = (c: Json) => [c.closed_to_arrival ? "No in" : "", c.closed_to_departure ? "No out" : "", c.max_stay > 0 ? `Max ${c.max_stay}` : ""].filter(Boolean).join(" · ");
+
+  return (
+    <div className="col" style={{ gap: 12 }}>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <IconButton icon="chevron_left" title="Earlier" onClick={() => shift(-days)} disabled={from <= today} />
+        <div style={{ fontWeight: 600 }}>{dates.length ? `${prettyDate(dates[0])} – ${prettyDate(dates[dates.length - 1])}` : ""}</div>
+        <IconButton icon="chevron_right" title="Later" onClick={() => shift(days)} />
+        {from !== today ? (
+          <Button small kind="text" onClick={() => setFrom(today)}>
+            Today
+          </Button>
+        ) : null}
+        <div className="grow" />
+        {!data.property.connected ? <Pill tone="idle">Not on any channel yet</Pill> : null}
+      </div>
+      <div className="card" style={{ overflowX: "auto" }}>
+        <table className="cm-table cm-inv">
+          <thead>
+            <tr>
+              <th className="cm-inv-label">Room</th>
+              {dates.map((d) => {
+                const dt = parseYmd(d);
+                return (
+                  <th key={d} className={dt.getDay() === 0 || dt.getDay() === 6 ? "we" : ""}>
+                    <div>{dt.toLocaleDateString("en-IN", { weekday: "short" })}</div>
+                    <div style={{ fontSize: 13, color: "var(--ink)" }}>{dt.getDate()}</div>
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {rooms.map((r) => (
+              <React.Fragment key={r.id}>
+                <tr className="cm-inv-room">
+                  <td colSpan={dates.length + 1}>{r.name}</td>
+                </tr>
+                <tr>
+                  <td className="cm-inv-label">Available</td>
+                  {(r.cells as Json[]).map((c) => (
+                    <td key={c.date} className={c.stop_sell || c.available === 0 ? "closed" : ""}>
+                      {c.stop_sell ? "Closed" : c.blocked ? "0" : c.available}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="cm-inv-label">Price</td>
+                  {(r.cells as Json[]).map((c) => (
+                    <td key={c.date}>{money(c.price)}</td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="cm-inv-label">Min stay</td>
+                  {(r.cells as Json[]).map((c) => (
+                    <td key={c.date} className={c.min_stay > 1 ? "ruled" : "muted"}>
+                      {c.min_stay}
+                    </td>
+                  ))}
+                </tr>
+                <tr>
+                  <td className="cm-inv-label">Rules</td>
+                  {(r.cells as Json[]).map((c) => (
+                    <td key={c.date} className="ruled" style={{ fontSize: 11.5 }}>
+                      {flags(c)}
+                    </td>
+                  ))}
+                </tr>
+              </React.Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="muted" style={{ fontSize: 13 }}>Exactly what your channels receive for each night. Change it in Calendar; updates reach every channel within a minute.</div>
+    </div>
+  );
+}
+
+// ── Embedded screens (Messages) ─────────────────────────────────────────────
 function Embedded({ api, property, screen, title, text, canWrite }: { api: ApiClient; property: Json; screen: "inventory" | "messages"; title: string; text: string; canWrite: boolean }) {
   const app = useApp();
   const [url, setUrl] = useState<string | null>(null);

@@ -89,7 +89,13 @@ class CalendarCell {
         blocked = (j['blocked'] as bool?) ?? false,
         blockReason = j['block_reason'] as String?,
         blockNotes = j['block_notes'] as String?,
-        available = (j['available'] as num).toInt();
+        available = (j['available'] as num).toInt(),
+        minStay = (j['min_stay'] as num?)?.toInt() ?? 1,
+        maxStay = (j['max_stay'] as num?)?.toInt() ?? 0,
+        stopSell = (j['stop_sell'] as bool?) ?? false,
+        closedToArrival = (j['closed_to_arrival'] as bool?) ?? false,
+        closedToDeparture = (j['closed_to_departure'] as bool?) ?? false,
+        customRules = (j['custom_rules'] as bool?) ?? false;
 
   final String date;
   final double price;
@@ -100,6 +106,23 @@ class CalendarCell {
   final String? blockReason;
   final String? blockNotes;
   final int available;
+
+  /// Stay rules; maxStay 0 = no maximum.
+  final int minStay;
+  final int maxStay;
+  final bool stopSell;
+  final bool closedToArrival;
+  final bool closedToDeparture;
+  final bool customRules;
+
+  /// Short summary, e.g. "Min 2 nights · No check-in". Empty when none.
+  String get rulesText => [
+        if (stopSell) 'Closed to bookings',
+        if (minStay > 1) 'Min $minStay nights',
+        if (maxStay > 0) 'Max $maxStay nights',
+        if (closedToArrival) 'No check-in',
+        if (closedToDeparture) 'No check-out',
+      ].join(' · ');
 }
 
 class BookingBar {
@@ -325,6 +348,35 @@ class BookingsApi {
       if (price != null) 'price': price,
       if (percent != null) 'percent': percent,
       if (days != null) 'days_of_week': days,
+    }) as Map;
+    return (r['updated'] as num).toInt();
+  }
+
+  /// Stay rules for the nights; send only what changes, or [clear] to remove them all.
+  Future<int> setStayRules(
+    List<int> roomIds,
+    String from,
+    String to, {
+    int? minStay,
+    int? maxStay,
+    bool sendMaxStay = false,
+    bool? stopSell,
+    bool? closedToArrival,
+    bool? closedToDeparture,
+    bool clear = false,
+    List<int>? days,
+  }) async {
+    final r = await api.put('/api/calendar/rules', {
+      'room_ids': roomIds,
+      'from': from,
+      'to': to,
+      if (days != null) 'days_of_week': days,
+      if (clear) 'clear': true,
+      if (minStay != null) 'min_stay': minStay,
+      if (sendMaxStay) 'max_stay': maxStay,
+      if (stopSell != null) 'stop_sell': stopSell,
+      if (closedToArrival != null) 'closed_to_arrival': closedToArrival,
+      if (closedToDeparture != null) 'closed_to_departure': closedToDeparture,
     }) as Map;
     return (r['updated'] as num).toInt();
   }

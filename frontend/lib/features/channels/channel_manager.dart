@@ -30,7 +30,7 @@ const _groups = <(String, List<_TabDef>)>[
     _TabDef(CmTab.mapping, 'Mapping', Icons.account_tree_outlined),
   ]),
   ('Distribution', [
-    _TabDef(CmTab.rooms, 'Rooms & rates', Icons.bed_outlined, soon: true),
+    _TabDef(CmTab.rooms, 'Rooms & rates', Icons.bed_outlined),
     _TabDef(CmTab.inventory, 'Inventory', Icons.calendar_view_month_outlined),
     _TabDef(CmTab.rules, 'Rules', Icons.tune, soon: true),
     _TabDef(CmTab.content, 'Content', Icons.photo_library_outlined, soon: true),
@@ -183,7 +183,8 @@ class _ChannelsScreenState extends State<ChannelsScreen> {
         CmTab.overview => _Overview(key: key, api: widget.api, onOpen: (t) => setState(() => _tab = t)),
         CmTab.channels => _Channels(key: key, api: widget.api, property: property!, canWrite: _canWrite, onChanged: _loadProperties),
         CmTab.mapping => _Mapping(key: key, api: widget.api, property: property!, canWrite: _canWrite, onConnect: () => setState(() => _tab = CmTab.channels)),
-        CmTab.inventory => _Embedded(key: key, api: widget.api, property: property!, screen: 'inventory', canWrite: _canWrite),
+        CmTab.rooms => _RoomsRates(key: key, api: widget.api, property: property!, canWrite: _canWrite, onConnect: () => setState(() => _tab = CmTab.channels)),
+        CmTab.inventory => _Inventory(key: key, api: widget.api, property: property!),
         CmTab.messages => _Embedded(key: key, api: widget.api, property: property!, screen: 'messages', canWrite: _canWrite),
         _ => _SyncLog(key: key, api: widget.api, canWrite: _canWrite),
       };
@@ -769,7 +770,260 @@ class _MappingState extends State<_Mapping> with _Loader {
   }
 }
 
-// ── Embedded screens (Inventory, Messages) ──────────────────────────────────
+String _nights(num n) => '$n night${n == 1 ? '' : 's'}';
+
+// ── Rooms & rates ───────────────────────────────────────────────────────────
+class _RoomsRates extends StatefulWidget {
+  const _RoomsRates({super.key, required this.api, required this.property, required this.canWrite, required this.onConnect});
+  final ApiClient api;
+  final Map property;
+  final bool canWrite;
+  final VoidCallback onConnect;
+
+  @override
+  State<_RoomsRates> createState() => _RoomsRatesState();
+}
+
+class _RoomsRatesState extends State<_RoomsRates> with _Loader {
+  int? _busy;
+
+  @override
+  Future fetch() => widget.api.get('$_base/rooms-rates?property_id=${widget.property['id']}');
+
+  Future<void> _resend(Map room) async {
+    setState(() => _busy = (room['id'] as num).toInt());
+    try {
+      await widget.api.post('$_base/rooms/${room['id']}/resend', {});
+      if (mounted) showSnack(context, '${room['name']}: next 12 months sent to your channels');
+      load();
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy = null);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    final d = data!;
+    if (d['configured'] != true) return ListView(children: [_notConfigured()]);
+    final rooms = ((d['rooms'] as List?) ?? const []).cast<Map>();
+    final connected = d['property']['connected'] == true;
+
+    Widget kv(String k, String v) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(k, style: AppFonts.sans(fontSize: 12, color: AppTheme.muted)),
+          const SizedBox(height: 2),
+          Text(v, style: AppFonts.sans(fontSize: 14, fontWeight: FontWeight.w600)),
+        ]);
+
+    Widget card(Map r, double width) {
+      final n = (r['next_30'] as Map).cast<String, dynamic>();
+      final range = n['min_price'] == n['max_price'] ? money(n['min_price'] as num) : '${money(n['min_price'] as num)} – ${money(n['max_price'] as num)}';
+      final failed = (r['failed'] as num?) ?? 0;
+      final pending = (r['pending'] as num?) ?? 0;
+      final status = !connected
+          ? _pill(_Tone.idle, 'Not connected')
+          : failed > 0
+              ? _pill(_Tone.bad, '$failed failed')
+              : pending > 0
+                  ? _pill(_Tone.warn, 'Sending')
+                  : r['synced'] == true
+                      ? _pill(_Tone.ok, 'In sync')
+                      : _pill(_Tone.warn, 'Not sent yet');
+      final ruleNights = (n['rule_nights'] as num?) ?? 0;
+      final stopNights = (n['stop_sell_nights'] as num?) ?? 0;
+      final cols = width >= 360 ? 3 : 2;
+      final cellW = ((width - 36 - (cols - 1) * 16) / cols).floorToDouble() - 1;
+      return Container(
+        width: width,
+        padding: const EdgeInsets.fromLTRB(18, 16, 18, 12),
+        decoration: _cardBox(),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${r['name']}', style: AppFonts.sans(fontSize: 16, fontWeight: FontWeight.w700)),
+                Text('${r['units']} unit${r['units'] == 1 ? '' : 's'} · up to ${r['max_guests']} guests · rate plan “${r['rate_plan']}”',
+                    style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+              ]),
+            ),
+            status,
+          ]),
+          const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Divider(height: 1, color: Color(0xFFDFE3D8))),
+          Wrap(spacing: 16, runSpacing: 12, children: [
+            for (final (k, v) in [
+              ('Base price', '${money(r['base_price'] as num)} / night'),
+              ('Next 30 days', range),
+              ('Custom prices', _nights(n['custom_price_nights'] as num)),
+              ('Stay rules', ruleNights > 0 ? '${_nights(ruleNights)}${stopNights > 0 ? ' · $stopNights closed' : ''}' : 'None'),
+              ('Blocked / sold out', '${n['blocked_nights']} / ${n['sold_out_nights']} nights'),
+              ('Last sent', _ago(r['last_sent_at'] as String?)),
+            ])
+              SizedBox(width: cellW, child: kv(k, v)),
+          ]),
+          const SizedBox(height: 8),
+          if (widget.canWrite && connected)
+            TextButton.icon(
+              onPressed: _busy != null ? null : () => _resend(r),
+              icon: const Icon(Icons.sync, size: 18),
+              label: Text(_busy == r['id'] ? 'Sending…' : 'Send again'),
+            ),
+        ]),
+      );
+    }
+
+    return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      if (!connected) ...[
+        _banner("These rooms aren't on any channel yet. Connect a channel and they're sent automatically."),
+        if (widget.canWrite) Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: widget.onConnect, child: const Text('Go to Channels'))),
+        const SizedBox(height: 12),
+      ],
+      LayoutBuilder(builder: (context, c) {
+        final cols = (c.maxWidth / 380).floor().clamp(1, 3);
+        final w = (c.maxWidth - (cols - 1) * 12) / cols;
+        return Wrap(spacing: 12, runSpacing: 12, children: [for (final r in rooms) card(r, w)]);
+      }),
+      if (rooms.isEmpty) _empty(Icons.bed_outlined, 'No rooms yet', 'Add rooms to this property and they appear here.'),
+      const SizedBox(height: 12),
+      Text('Prices, blocks and stay rules are set in Calendar. Every change reaches your channels within a minute.',
+          style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+    ]);
+  }
+}
+
+// ── Inventory: what channels receive, night by night ────────────────────────
+class _Inventory extends StatefulWidget {
+  const _Inventory({super.key, required this.api, required this.property});
+  final ApiClient api;
+  final Map property;
+
+  @override
+  State<_Inventory> createState() => _InventoryState();
+}
+
+class _InventoryState extends State<_Inventory> with _Loader {
+  static const _days = 14;
+  final String _today = ymd(DateTime.now());
+  late String _from = _today;
+
+  @override
+  Future fetch() => widget.api.get('$_base/inventory?property_id=${widget.property['id']}&from=$_from&days=$_days');
+
+  void _shift(int n) {
+    final next = ymd(parseYmd(_from).add(Duration(days: n)));
+    setState(() => _from = next.compareTo(_today) < 0 ? _today : next);
+    load();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final wait = loadingOrError();
+    if (wait != null) return wait;
+    final d = data!;
+    if (d['configured'] != true) return ListView(children: [_notConfigured()]);
+    final rooms = ((d['rooms'] as List?) ?? const []).cast<Map>();
+    final dates = rooms.isEmpty ? <String>[] : ((rooms.first['cells'] as List).cast<Map>()).map((c) => c['date'] as String).toList();
+    const labelW = 110.0;
+    const cellW = 66.0;
+    const line = BorderSide(color: Color(0xFFDFE3D8));
+
+    Widget cell(String text, {Color? color, bool bold = false, double size = 13, Color? bg, double width = cellW, Alignment align = Alignment.center}) => Container(
+          width: width,
+          height: 36,
+          alignment: align,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          decoration: BoxDecoration(color: bg, border: const Border(bottom: line)),
+          child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: AppFonts.sans(fontSize: size, fontWeight: bold ? FontWeight.w600 : FontWeight.w400, color: color ?? AppTheme.ink)),
+        );
+    String flags(Map c) => [
+          if (c['closed_to_arrival'] == true) 'No in',
+          if (c['closed_to_departure'] == true) 'No out',
+          if (((c['max_stay'] as num?) ?? 0) > 0) 'Max ${c['max_stay']}',
+        ].join(' · ');
+
+    final head = Row(children: [
+      cell('ROOM', width: labelW, align: Alignment.centerLeft, size: 12, color: AppTheme.muted),
+      for (final day in dates)
+        Builder(builder: (_) {
+          final dt = parseYmd(day);
+          final weekend = dt.weekday >= 6;
+          return Container(
+            width: cellW,
+            height: 46,
+            decoration: BoxDecoration(color: weekend ? AppTheme.canvas : null, border: const Border(bottom: line)),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Text(const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][dt.weekday - 1].toUpperCase(),
+                  style: AppFonts.sans(fontSize: 11, fontWeight: FontWeight.w600, color: AppTheme.muted)),
+              Text('${dt.day}', style: AppFonts.sans(fontSize: 13, fontWeight: FontWeight.w600)),
+            ]),
+          );
+        }),
+    ]);
+
+    final body = <Widget>[head];
+    for (final r in rooms) {
+      final cells = (r['cells'] as List).cast<Map>();
+      body.add(Container(
+        width: labelW + cellW * dates.length,
+        height: 34,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: const BoxDecoration(color: AppTheme.canvas, border: Border(bottom: line)),
+        child: Text('${r['name']}', style: AppFonts.sans(fontWeight: FontWeight.w700)),
+      ));
+      body.add(Row(children: [
+        cell('Available', width: labelW, align: Alignment.centerLeft, color: AppTheme.muted),
+        for (final c in cells)
+          cell(c['stop_sell'] == true ? 'Closed' : (c['blocked'] == true ? '0' : '${c['available']}'),
+              color: c['stop_sell'] == true || c['available'] == 0 ? AppTheme.danger : null, bold: c['stop_sell'] == true || c['available'] == 0),
+      ]));
+      body.add(Row(children: [
+        cell('Price', width: labelW, align: Alignment.centerLeft, color: AppTheme.muted),
+        for (final c in cells) cell(money(c['price'] as num), size: 12.5),
+      ]));
+      body.add(Row(children: [
+        cell('Min stay', width: labelW, align: Alignment.centerLeft, color: AppTheme.muted),
+        for (final c in cells)
+          cell('${c['min_stay']}', color: ((c['min_stay'] as num?) ?? 1) > 1 ? AppTheme.terra : AppTheme.muted, bold: ((c['min_stay'] as num?) ?? 1) > 1),
+      ]));
+      body.add(Row(children: [
+        cell('Rules', width: labelW, align: Alignment.centerLeft, color: AppTheme.muted),
+        for (final c in cells) cell(flags(c), color: AppTheme.terra, bold: true, size: 11.5),
+      ]));
+    }
+
+    return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+      Row(children: [
+        IconButton(tooltip: 'Earlier', onPressed: _from.compareTo(_today) <= 0 ? null : () => _shift(-_days), icon: const Icon(Icons.chevron_left)),
+        Text(dates.isEmpty ? '' : '${prettyDate(dates.first)} – ${prettyDate(dates.last)}', style: AppFonts.sans(fontWeight: FontWeight.w600)),
+        IconButton(tooltip: 'Later', onPressed: () => _shift(_days), icon: const Icon(Icons.chevron_right)),
+        if (_from != _today)
+          TextButton(
+            onPressed: () {
+              setState(() => _from = _today);
+              load();
+            },
+            child: const Text('Today'),
+          ),
+        const Spacer(),
+        if (d['property']['connected'] != true) _pill(_Tone.idle, 'Not on any channel yet'),
+      ]),
+      const SizedBox(height: 8),
+      Container(
+        clipBehavior: Clip.antiAlias,
+        decoration: _cardBox(),
+        child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: body)),
+      ),
+      const SizedBox(height: 12),
+      Text('Exactly what your channels receive for each night. Change it in Calendar; updates reach every channel within a minute.',
+          style: AppFonts.sans(fontSize: 13, color: AppTheme.muted)),
+    ]);
+  }
+}
+
+// ── Embedded screens (Messages) ─────────────────────────────────────────────
 class _Embedded extends StatefulWidget {
   const _Embedded({super.key, required this.api, required this.property, required this.screen, required this.canWrite});
   final ApiClient api;

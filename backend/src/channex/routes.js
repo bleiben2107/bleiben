@@ -24,6 +24,9 @@ export function channexRouter(db, services = {}) {
   router.post("/channels/:channelId/deactivate", ctrl.setChannelActive(false));
   router.post("/connect-session", ctrl.connectSession);
   router.get("/mapping", ctrl.mapping);
+  router.get("/rooms-rates", ctrl.roomsRates);
+  router.get("/inventory", ctrl.inventory);
+  router.post("/rooms/:roomId/resend", ctrl.resendRoom);
   router.get("/sync-log", ctrl.syncLog);
   router.post("/outbox/:jobId/retry", ctrl.retryJob);
   router.post("/alerts/:alertId/resolve", ctrl.resolveAlert);
